@@ -302,7 +302,7 @@ mod tests {
         )
         .unwrap();
 
-        let tricky = "a & b < c > d | e ^ f \"g\" 100% 日常事务处理";
+        let tricky = "第一行：写作要求\n第二行：视频标题与字幕\na & b < c > d | e ^ f \"g\" 100% 日常事务处理";
         let agent = Agent {
             id: "a1".into(),
             name: "t".into(),
@@ -323,7 +323,8 @@ mod tests {
 
         let raw = std::fs::read_to_string(dir.join("out.json")).expect("未生成 out.json");
         let received: Vec<String> = serde_json::from_str(&raw).unwrap();
-        assert_eq!(received, vec!["--prompt".to_string(), tricky.to_string()]);
+        assert_eq!(received, vec!["--prompt".to_string(), tricky.replace('\n', "\\n")]);
+        assert!(received[1].contains("第二行：视频标题与字幕"));
     }
 
     #[tokio::test]
@@ -364,6 +365,27 @@ mod tests {
         let args: Vec<_> = command.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.iter().any(|a| a == "-"));
         assert!(!args.iter().any(|a| a.contains("sensitive-account-context")));
+    }
+
+    #[test]
+    fn macro_summary_with_read_only_globals_keeps_exec_flags_and_uses_stdin() {
+        let agent = Agent {
+            id: "macro-agent".into(), name: "macro".into(), kind: crate::db::models::AgentKind::Codex,
+            command: "cmd".into(), args: vec!["--sandbox".into(), "read-only".into(), "exec".into()],
+            description: None, enabled: true, created_at: String::new(),
+        };
+        let run: AgentRun = serde_json::from_value(serde_json::json!({
+            "id": "macro-run", "agentId": "macro-agent", "prompt": "summary",
+            "status": "running", "startedAt": "2026-11-19T00:00:00Z", "noteId": "macro:BV1"
+        })).unwrap();
+        assert!(super::should_pipe_prompt(&run, &agent));
+        let dir = std::env::temp_dir();
+        let command = super::build_run_command(&agent, "long subtitle", None, Some(&dir), true);
+        let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().any(|arg| arg == "--json"));
+        assert!(args.iter().any(|arg| arg == "--skip-git-repo-check"));
+        assert!(args.windows(2).any(|pair| pair == ["--sandbox", "read-only"]));
+        assert_eq!(args.last().map(String::as_str), Some("-"));
     }
 
     #[test]
@@ -868,6 +890,8 @@ fn build_cmd_line(program: &std::path::Path, args: &[String]) -> String {
     // /S 会剥掉最外层的一对引号，所以首尾各多补一层 ""：
     //   ""C:\path\codex.cmd" "--version""  ->  "C:\path\codex.cmd" "--version"
     // 参数外层引号同时挡住 prompt 里的 & | < > ^ 等 cmd 元字符。
+    // cmd.exe 会把参数里的真实换行当成命令分隔符，只转发第一行；
+    // 因此换行以字面量 \n 交给 CLI，保留后续标题、上下文和字幕。
     //
     // 注意不要在这里加 `/d "<目录>"`：它必须出现在 /C 之前作为 cmd.exe 自己的开关，
     // 放进命令串里 cmd 会把 `/d` 当成待执行的程序，报 "'/d' is not recognized"。
@@ -875,7 +899,8 @@ fn build_cmd_line(program: &std::path::Path, args: &[String]) -> String {
     // 所以只需要下面的 `current_dir` 就够了。
     let mut line = format!("\"\"{}\"", program.display());
     for a in args {
-        line.push_str(&format!(" \"{}\"", a.replace('"', "\"\"")));
+        let escaped = a.replace("\r\n", "\\n").replace(['\r', '\n'], "\\n").replace('"', "\"\"");
+        line.push_str(&format!(" \"{}\"", escaped));
     }
     line.push('"');
     line
@@ -975,10 +1000,10 @@ pub fn build_command(
             args.push(a.clone());
         }
     }
-    // codex 缺了这些开关就跑不起来 / 没有写权限，统一补齐。
+    // codex 缺了这些开关可能无法运行；权限仍由调用方参数决定。
     // 先补全局开关（要在 exec 之前），再补 exec 自己的开关。
     if agent.kind == crate::db::models::AgentKind::Codex
-        && args.first().map(|a| a.as_str()) == Some("exec")
+        && args.iter().any(|a| a == "exec")
     {
         ensure_codex_global_args(&mut args, work_dir);
         ensure_codex_flags(&mut args);
@@ -1005,7 +1030,14 @@ pub fn build_command(
     cmd
 }
 
-/// 账户复盘包含整段交易流水，Codex exec 通过标准输入接收，避免 Windows 参数长度限制。
+fn should_pipe_prompt(run_record: &AgentRun, agent: &Agent) -> bool {
+    (run_record.stock_account_id.is_some()
+        || run_record.note_id.as_deref().is_some_and(|id| id.starts_with("macro:")))
+        && agent.kind == crate::db::models::AgentKind::Codex
+        && agent.args.iter().any(|arg| arg == "exec")
+}
+
+/// 账户复盘和视频字幕包含长文本，Codex exec 通过标准输入接收，避免 Windows 参数长度限制。
 fn build_run_command(
     agent: &Agent,
     prompt: &str,
@@ -1345,9 +1377,7 @@ pub fn spawn_run<F>(
         Some(ctx) => format!("{ctx}\n\n{}", run_record.prompt),
         None => run_record.prompt.clone(),
     };
-    let pipe_prompt = run_record.stock_account_id.is_some()
-        && working_agent.kind == crate::db::models::AgentKind::Codex
-        && working_agent.args.first().map(String::as_str) == Some("exec");
+    let pipe_prompt = should_pipe_prompt(&run_record, &working_agent);
     let mut command = build_run_command(
         &working_agent,
         &effective_prompt,

@@ -236,6 +236,28 @@ pub fn library_category_path(
         .map(|p| p.display().to_string()))
 }
 
+/// 用系统文件管理器打开指定分类；只接受分类 ID，不开放任意本地路径。
+#[tauri::command]
+pub fn open_library_folder(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let directory = state
+        .storage
+        .library()
+        .existing_category_dir(&id)
+        .ok_or_else(|| "找不到知识库分类文件夹".to_string())?;
+    let path = super::display_storage_path(&directory);
+    #[cfg(windows)]
+    let mut command = std::process::Command::new("explorer.exe");
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+    command
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("无法打开知识库分类文件夹：{e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

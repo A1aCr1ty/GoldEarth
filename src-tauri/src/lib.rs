@@ -37,12 +37,17 @@ pub fn run() {
                 xianyu: Arc::new(xianyu_webview::XianyuWait::default()),
             };
             app.manage(state);
+            commands::macro_finance::start_scheduler(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::ping,
             commands::bilibili::bilibili_data,
             commands::bilibili::bilibili_cookie,
+            commands::macro_finance::macro_finance_status,
+            commands::macro_finance::macro_finance_configure,
+            commands::macro_finance::macro_finance_sync,
+            commands::macro_finance::macro_finance_summarize,
             commands::cocktails::cocktail_social_search,
             commands::music::music_search,
             commands::music::music_download,
@@ -127,6 +132,7 @@ pub fn run() {
             commands::library::detach_library_file,
             commands::library::read_library_text,
             commands::library::library_category_path,
+            commands::library::open_library_folder,
             commands::market::available_indices,
             commands::market::market_indices,
             commands::market::stock_quotes,

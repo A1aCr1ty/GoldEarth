@@ -32,7 +32,6 @@ import { currentCategory, useLibrary } from "@/store/library";
 import { errText } from "@/lib/errors";
 import { tauri } from "@/lib/tauri";
 import { open as pickFiles } from "@tauri-apps/plugin-dialog";
-import { open as openPath } from "@tauri-apps/plugin-shell";
 import type { LibraryCategory, LibraryFile } from "@/types";
 
 /** 没绑 agent 时下拉框用的占位值 */
@@ -108,9 +107,9 @@ export default function LibraryPage() {
   }
 
   async function handleOpenFolder() {
-    if (!currentDir) return;
+    if (!currentId) return;
     try {
-      await openPath(currentDir);
+      await tauri.openLibraryFolder(currentId);
     } catch (e) {
       setLocalError(errText(e));
     }

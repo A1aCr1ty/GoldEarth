@@ -13,6 +13,10 @@ description = "App 自己的全部命令，供主窗口使用。"
 commands.allow = [
   "bilibili_data",
   "bilibili_cookie",
+  "macro_finance_status",
+  "macro_finance_configure",
+  "macro_finance_sync",
+  "macro_finance_summarize",
   "music_search",
   "music_download",
   "music_catalog_search",
@@ -98,6 +102,7 @@ commands.allow = [
   "market_indices",
   "market_rankings",
   "open_reader",
+  "open_library_folder",
   "open_storage_folder",
   "ping",
             "cocktail_social_search",

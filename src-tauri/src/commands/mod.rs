@@ -8,6 +8,7 @@ pub mod horoscope;
 pub mod housing;
 pub mod library;
 pub mod market;
+pub mod macro_finance;
 pub mod music;
 pub mod music_catalog;
 pub mod strategy;

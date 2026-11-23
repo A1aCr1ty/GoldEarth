@@ -1,4 +1,5 @@
 import BilibiliPage from "@/pages/BilibiliPage";
+import MacroFinancePage from "@/pages/MacroFinancePage";
 import { HashRouter, Route, Routes, Navigate } from "react-router-dom";
 import { AppShell } from "@/components/layout/AppShell";
 import CategoriesPage from "@/pages/CategoriesPage";
@@ -32,6 +33,7 @@ export default function App() {
           <Route path="/recipes" element={<RecipesPage />} />
           <Route path="/workout" element={<WorkoutPage />} />
           <Route path="/bilibili" element={<BilibiliPage />} />
+          <Route path="/macro-finance" element={<MacroFinancePage />} />
           <Route path="/music" element={<MusicPage />} />
           <Route path="/nba" element={<NbaPage />} />
           <Route path="/robotics" element={<RoboticsPage />} />

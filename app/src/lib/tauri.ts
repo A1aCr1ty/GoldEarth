@@ -47,6 +47,7 @@ export const tauri = {
   detachLibraryFile(categoryId: string, name: string) { return invoke<{ files: import("@/types").LibraryFile[]; retainedPath: string }>("detach_library_file", { categoryId, name }); },
   readLibraryText(categoryId: string, name: string) { return invoke<string | null>("read_library_text", { categoryId, name }); },
   libraryCategoryPath(id: string) { return invoke<string | null>("library_category_path", { id }); },
+  openLibraryFolder(id: string) { return invoke<void>("open_library_folder", { id }); },
   getStorageInfo() { return invoke<{ root: string; totalNotes: number; totalCategories: number }>("get_storage_info"); },
   openStorageFolder() { return invoke<void>("open_storage_folder"); },
   changeStorageLocation(path: string) { return invoke<void>("change_storage_location", { path }); },
