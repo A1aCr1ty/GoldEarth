@@ -6,6 +6,7 @@
  *
  * 参数用业界通用默认值，和主流行情软件一致：
  * - MA：5 / 10 / 20 / 60
+ * - BBI：(MA3 + MA6 + MA12 + MA24) / 4
  * - BOLL：20，±2 倍标准差
  * - RSI：6 / 12 / 24
  * - KDJ：9, 3, 3
@@ -30,6 +31,15 @@ export function sma(values: number[], period: number): (number | null)[] {
     if (i >= period - 1) out[i] = sum / period;
   }
   return out;
+}
+
+/** 多空指数：3、6、12、24 日均线的算术平均，最长窗口就绪后才输出 */
+export function bbi(values: number[]): (number | null)[] {
+  const windows = [3, 6, 12, 24].map((period) => sma(values, period));
+  return values.map((_, index) => {
+    if (index < 23) return null;
+    return windows.reduce((sum, window) => sum + (window[index] as number), 0) / windows.length;
+  });
 }
 
 /** 指数移动平均，EMA 的标准递推：yesterday * (1-α) + today * α，α = 2/(n+1) */
@@ -182,6 +192,7 @@ export interface TechBundle {
   ma10: (number | null)[];
   ma20: (number | null)[];
   ma60: (number | null)[];
+  bbi: (number | null)[];
   boll: Boll;
   rsi6: (number | null)[];
   rsi12: (number | null)[];
@@ -197,6 +208,7 @@ export function computeAll(candles: Candle[]): TechBundle {
     ma10: sma(close, 10),
     ma20: sma(close, 20),
     ma60: sma(close, 60),
+    bbi: bbi(close),
     boll: boll(close, 20, 2),
     rsi6: rsi(close, 6),
     rsi12: rsi(close, 12),

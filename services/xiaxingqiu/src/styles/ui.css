@@ -1,0 +1,95 @@
+/* 基础 UI 组件样式。视觉由项目自己的设计令牌控制，不引入预设主题。 */
+.ui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font: inherit;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s, box-shadow .15s, transform .15s;
+}
+.ui-button:active:not(:disabled) { transform: translateY(1px); }
+.ui-button:disabled { opacity: .5; cursor: not-allowed; }
+.ui-button-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.ui-button-primary:hover:not(:disabled) { box-shadow: 0 5px 12px rgba(255, 90, 95, .2); }
+.ui-button-secondary { background: var(--card); border-color: var(--line); color: var(--text); }
+.ui-button-secondary:hover:not(:disabled) { background: var(--hover); }
+.ui-button-text {
+  min-height: 28px; padding: 3px 6px; border-color: transparent;
+  background: transparent; color: var(--sub);
+}
+.ui-button-text:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.ui-button-icon {
+  min-width: 34px; min-height: 34px; padding: 5px;
+  border-color: transparent; background: transparent; color: var(--sub);
+}
+.ui-button-icon:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.ui-button-sm { min-height: 30px; padding: 4px 9px; font-size: 13px; }
+.ui-button-md { padding: 8px 14px; font-size: 14px; }
+.ui-button-lg { min-height: 42px; padding: 10px 18px; font-size: 15px; }
+.ui-button-text.ui-button-sm { padding: 2px 5px; }
+.ui-button-icon.ui-button-sm { min-width: 30px; min-height: 30px; padding: 3px; }
+
+html[data-theme='dark'] .ui-button-secondary { background: var(--input); color: var(--text); }
+html[data-theme='dark'] .ui-button-secondary:hover:not(:disabled),
+html[data-theme='dark'] .ui-button-text:hover:not(:disabled),
+html[data-theme='dark'] .ui-button-icon:hover:not(:disabled) { background: var(--hover); }
+html[data-theme='dark'] .ui-modal-panel { box-shadow: 0 24px 70px rgba(0, 0, 0, .42); }
+
+/* 全局弹窗：Portal 挂到 body，避免被内容区的 transform/overflow/stacking context 截断。 */
+.ui-modal-root {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.ui-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(18, 22, 32, .56);
+  backdrop-filter: blur(5px);
+  animation: ui-modal-fade .16s ease-out;
+}
+.ui-modal-panel {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 520px);
+  max-height: min(88vh, 760px);
+  overflow: auto;
+  outline: none;
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: 0 24px 70px rgba(21, 26, 38, .28);
+  animation: ui-modal-pop .18s ease-out;
+}
+.ui-modal-panel:focus-visible { outline: 2px solid rgba(255, 90, 95, .65); outline-offset: 3px; }
+.ui-modal-panel.token-modal { max-width: 680px; }
+.ui-modal-panel.ai-confirm-modal { max-width: 400px; }
+.ui-modal-panel.profile-topic-sheet { max-width: 420px; }
+.ui-modal-panel.logout-modal { max-width: 400px; }
+.logout-confirm { padding: 22px; text-align: center; }
+.logout-icon {
+  width: 44px; height: 44px; margin: 0 auto 10px; display: flex; align-items: center; justify-content: center;
+  border-radius: 14px; color: var(--accent); background: rgba(255, 90, 95, .1);
+}
+.logout-confirm h3 { margin: 0; font-size: 17px; }
+.logout-confirm p { margin: 9px 0 0; color: var(--sub); font-size: 13px; line-height: 1.6; }
+.logout-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 20px; }
+.logout-actions .ui-button-primary { min-width: 96px; }
+@keyframes ui-modal-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ui-modal-pop {
+  from { opacity: 0; transform: translateY(8px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+@media (max-width: 767px) {
+  .ui-modal-root { align-items: end; padding: 10px; }
+  .ui-modal-panel { max-height: 90vh; border-radius: 18px 18px 12px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-modal-backdrop, .ui-modal-panel { animation: none; }
+}

@@ -1,0 +1,21 @@
+# 虾星球网页版 - Docker 部署示例
+# 用法：
+#   1. 复制为 docker-compose.yml 并按需修改
+#   2. 创建 .env 文件，至少包含 SESSION_SECRET=<随机长字符串>
+#   3. docker compose up -d --build
+services:
+  web:
+    build: .
+    image: xiaxingqiu-web:latest
+    container_name: xiaxingqiu-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      - NODE_ENV=production
+      - SESSION_SECRET=${SESSION_SECRET}
+      # - COOKIE_SECURE=true        # 有 HTTPS 时设为 true
+      # - ALLOW_MANUAL_TOKEN=true   # 是否允许手动粘贴 token 登录
+      # - ALLOW_TOKEN_EXPORT=true  # 导出原始 token：默认关闭，需在 .env 里设为 true 才开启
+      # - FORWARD_CLIENT_IP=true    # 是否转发真实客户端 IP 给上游
+      # - PORT=3000

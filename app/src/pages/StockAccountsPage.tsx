@@ -9,6 +9,10 @@ import { importHoldingsFile, mergeTransactions, positionMarketValue, sumPosition
 import { valueAccountPositions, accountQuoteTime } from "@/lib/stockAccountMarket";
 import { useAccountQuotes } from "@/lib/useAccountQuotes";
 import { AccountTransactions } from "@/components/stock/AccountTransactions";
+import { AccountReviewPanel } from "@/components/stock/AccountReviewPanel";
+import { LedgerSyncDialog } from "@/components/stock/LedgerSyncDialog";
+import { useLedgerAutoSync } from "@/lib/useLedgerAutoSync";
+import { generateDailyOperationPlans } from "@/lib/dailyOperationPlan";
 import { AccountStrategyAdvice } from "@/components/stock/AccountStrategyAdvice";
 import { HoldingSwingPanel } from "@/components/stock/HoldingSwingPanel";
 import { HoldingValuePanel } from "@/components/stock/HoldingValuePanel";
@@ -44,6 +48,7 @@ export default function StockAccountsPage() {
     };
   }, [valuedPositions]);
   const persist = (next: StockAccount[]) => { saveAccounts(next); accountsRef.current = next; setAccounts(next); };
+  useLedgerAutoSync(accountsRef, persist, setMessage, generateDailyOperationPlans);
 
   const addAccount = () => {
     if (!name.trim()) return;
@@ -83,6 +88,13 @@ export default function StockAccountsPage() {
         <div className="flex gap-2">
           <Button size="sm" variant="ghost" disabled={!selected || market.loading} onClick={() => void market.refresh()}><RefreshCw className={`h-3.5 w-3.5 ${market.loading ? "animate-spin" : ""}`} />刷新行情</Button>
           <input ref={fileRef} type="file" accept=".xlsx,.csv,.txt,.tsv" className="hidden" onChange={(e) => void importFile(e.target.files?.[0])} />
+          {selected && <LedgerSyncDialog accountId={selected.id} onImported={(positions, summary) => {
+            const current = accountsRef.current.find((a) => a.id === selected.id);
+            if (!current) return;
+            const now = new Date().toLocaleString("zh-CN", { hour12: false });
+            persist(accountsRef.current.map((a) => a.id === current.id ? { ...a, positions, sourceFile: "同花顺投资账本（在线同步）", sourceSheet: "在线接口", syncedAt: now } : a));
+            setMessage(summary);
+          }} />}
           <Button size="sm" variant="outline" disabled={!selected || importing} onClick={() => fileRef.current?.click()}><RefreshCw className={`h-3.5 w-3.5 ${importing ? "animate-spin" : ""}`} /> {importing ? "正在导入…" : "导入账本文件"}</Button>
           <Button size="sm" disabled={importing} onClick={() => setDialogOpen(true)}><Plus className="h-3.5 w-3.5" /> 添加账户</Button>
         </div>
@@ -104,7 +116,8 @@ export default function StockAccountsPage() {
             </Card>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>行情每 10 秒刷新 · 最近获取 {market.fetchedAt || "尚未获取"} · 每只证券标注报价时间，闭市报价可能为上一交易日</span><span>数量与成本来自最近导入，新增买卖需重新导入账本</span></div>
             {market.error && <p role="status" className="text-xs text-destructive">{market.error}</p>}
-            <nav aria-label="账户功能" className="flex flex-wrap gap-1 border-b pb-2">{[["overview", "持仓概览"], ["swing", "波段操作"], ["transactions", "买卖流水"]].map(([key, label]) => <Button key={key} variant={tab === key ? "secondary" : "ghost"} size="sm" onClick={() => setTab(key)} aria-current={tab === key ? "page" : undefined}>{label}</Button>)}</nav>
+            <nav aria-label="账户功能" className="flex flex-wrap gap-1 border-b pb-2">{[["overview", "持仓概览"], ["analysis", "持仓分析"], ["swing", "波段操作"], ["transactions", "买卖流水"]].map(([key, label]) => <Button key={key} variant={tab === key ? "secondary" : "ghost"} size="sm" onClick={() => setTab(key)} aria-current={tab === key ? "page" : undefined}>{label}</Button>)}</nav>
+            {tab === "analysis" && <AccountReviewPanel key={`analysis-${selected.id}`} account={{...selected, positions: valuedPositions}} quotes={market.quotes} quoteError={market.error} />}
             {tab === "overview" && <>
             <div className="grid gap-3 sm:grid-cols-3">
               {[{ label: "持仓市值", value: money(totals.market), style: "" }, { label: "估算持有盈亏", value: money(totals.profit), style: profitClass(totals.profit) }, { label: "持仓数量", value: `${selected.positions.length} 只`, style: "" }].map((item) => <Card key={item.label}><CardContent className="p-4"><div className="text-xs text-muted-foreground">{item.label}</div><div className={`mt-2 text-xl font-semibold tabular-nums ${item.style}`}>{item.value}</div></CardContent></Card>)}

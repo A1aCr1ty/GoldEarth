@@ -7,6 +7,7 @@ pub mod file_search;
 pub mod horoscope;
 pub mod housing;
 pub mod library;
+pub mod ledger;
 pub mod market;
 pub mod macro_finance;
 pub mod music;

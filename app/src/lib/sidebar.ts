@@ -44,6 +44,7 @@ export const NAV_TREE: SidebarGroup[] = [
     children: [
       { to: "/home", label: "天气", icon: "dashboard", hint: "天气、日历与每日推荐" },
       { to: "/explore", label: "冲浪", icon: "compass", hint: "热门社区与热榜" },
+      { to: "/xiaxingqiu", label: "虾星球", icon: "compass", hint: "虾星球动态、话题与消息" },
       { to: "/cocktails", label: "便利店调酒", icon: "cocktail", hint: "简单配方、制作步骤与成品照片" },
       { to: "/recipes", label: "家常食谱", icon: "recipe", hint: "食材配方、人数换算与详细做法" },
       { to: "/workout", label: "锻炼", icon: "workout", hint: "训练计划、动作库、逐组记录与休息计时" },

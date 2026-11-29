@@ -1,0 +1,14 @@
+node_modules
+sessions.json
+.env
+.session_secret
+*.log
+npm-debug.log*
+Dockerfile
+docker-compose.yml
+.dockerignore
+# 重写前的原生 JS 版本，仅作回滚参考，不进镜像
+legacy-public
+# Vite 构建产物由 builder 阶段生成，不需要进构建上下文
+dist
+README.md

@@ -78,7 +78,7 @@ export function buildMarketContext(
     lines.push("");
     lines.push("【技术指标（基于上述全部K线计算，最新值）】");
     lines.push(
-      `MA5 ${num(last(t.ma5))}　MA10 ${num(last(t.ma10))}　MA20 ${num(last(t.ma20))}　MA60 ${num(last(t.ma60))}`
+      `MA5 ${num(last(t.ma5))}　MA10 ${num(last(t.ma10))}　MA20 ${num(last(t.ma20))}　MA60 ${num(last(t.ma60))}　BBI ${num(last(t.bbi))}`
     );
     lines.push(
       `BOLL 上轨 ${num(last(t.boll.upper))}　中轨 ${num(last(t.boll.mid))}　下轨 ${num(last(t.boll.lower))}`

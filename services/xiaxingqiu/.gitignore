@@ -1,0 +1,42 @@
+# ── 依赖 & 构建产物 ──────────────────────────────────
+node_modules/
+dist/
+.pnpm-store/
+
+# ── OCR 二进制资产（约 50MB，不进源码库） ─────────────
+# install/build 时由 scripts/fetch-ocr-assets.mjs 自动补齐（失败仅警告不阻断）；
+# 缺失时 OCR 运行时直接用官方源兜底，项目其余功能不受影响。
+public/ocr/
+public/ort/
+
+# ── 敏感数据 ──────────────────────────────────────────
+.env
+.env.*
+!.env.example
+.session_secret
+
+# ── 回滚 / 历史备份 ──────────────────────────────────
+legacy-public/
+
+# ── 临时部署配置 ──────────────────
+docker-compose.yml
+deploy.sh
+
+# ── IDE & 编辑器 ─────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ── OS 杂项 ──────────────────────────────────────────
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ── 日志 ─────────────────────────────────────────────
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*

@@ -162,6 +162,7 @@ export function IndicatorPanel({ candles, quote }: { candles: Candle[]; quote: Q
           <Row label="MA10" value={last(t.ma10)} />
           <Row label="MA20" value={last(t.ma20)} />
           <Row label="MA60" value={last(t.ma60)} />
+          <Row label="BBI" value={last(t.bbi)} />
         </div>
       </div>
       <div>

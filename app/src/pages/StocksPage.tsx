@@ -6,6 +6,7 @@ import { useStocks } from "@/store/stocks";
 import { IndexTicker, PanelTitle, RankBoard, WatchList } from "@/components/stock/Panels";
 import { FundFlowPanel, IndicatorPanel, OrderBook, StatusBar, StockHeader } from "@/components/stock/StockPanels";
 import { KlineChart, type SubIndicator } from "@/components/stock/KlineChart";
+import { KlineTrainer } from "@/components/stock/KlineTrainer";
 import { TimeChart } from "@/components/stock/TimeChart";
 import { StockAgentPanel } from "@/components/stock/StockAgentPanel";
 import { StockQuantPanel } from "@/components/stock/StockQuantPanel";
@@ -39,9 +40,10 @@ const RANKS: { value: RankKind; label: string }[] = [
 
 export default function StocksPage() {
   const s = useStocks();
-  const [view, setView] = useState<"market" | "fundamental" | "indexSwing" | "strategy" | "value">("market");
+  const [view, setView] = useState<"market" | "fundamental" | "indexSwing" | "strategy" | "value" | "trainer">("market");
   const [rankKind, setRankKind] = useState<RankKind>("gainers");
   const [rightTab, setRightTab] = useState<"market" | "agent" | "quant">("market");
+  const [showBbi, setShowBbi] = useState(false);
 
   useEffect(() => {
     void s.refreshAll();
@@ -74,27 +76,31 @@ export default function StocksPage() {
           <h1 className="text-base font-semibold">股票看板</h1>
           <p className="text-[0.6875rem] text-muted-foreground">实时行情 · K线 · 财报 · 基本面与模型分析</p>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1 overflow-x-auto">
           <Button size="sm" variant={view === "market" ? "secondary" : "ghost"} onClick={() => setView("market")}>行情看板</Button>
+          <Button size="sm" variant={view === "trainer" ? "secondary" : "ghost"} onClick={() => setView("trainer")}>交易训练</Button>
           <Button size="sm" variant={view === "fundamental" ? "secondary" : "ghost"} onClick={() => setView("fundamental")}>财报分析</Button>
           <Button size="sm" variant={view === "indexSwing" ? "secondary" : "ghost"} onClick={() => setView("indexSwing")}>指数波段</Button>
           <Button size="sm" variant={view === "strategy" ? "secondary" : "ghost"} onClick={() => setView("strategy")}>策略验证</Button>
           <Button size="sm" variant={view === "value" ? "secondary" : "ghost"} onClick={() => setView("value")}>长期研究</Button>
-          <IndexPicker
-            selected={s.indexCodes}
-            onSaved={() => {
-              void s.loadIndexCodes();
-              void useStocks.getState().refreshAll();
-            }}
-          />
-          <Button size="sm" variant="ghost" onClick={() => void s.refreshAll()}>
-            <RefreshCw className="h-3.5 w-3.5" /> 全部刷新
-          </Button>
+          {view !== "trainer" && <>
+            <IndexPicker
+              selected={s.indexCodes}
+              onSaved={() => {
+                void s.loadIndexCodes();
+                void useStocks.getState().refreshAll();
+              }}
+            />
+            <Button size="sm" variant="ghost" onClick={() => void s.refreshAll()}>
+              <RefreshCw className="h-3.5 w-3.5" /> 全部刷新
+            </Button>
+          </>}
         </div>
       </header>
 
       {view === "value" && <ValueResearch />}
       {view === "indexSwing" && <IndexSwingPanel />}
+      {view === "trainer" && <KlineTrainer />}
       <div className={view === "fundamental" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
         <StockFundamentalPanel onAskAgent={() => { setView("market"); setRightTab("agent"); }} />
       </div>
@@ -177,6 +183,16 @@ export default function StocksPage() {
             >
               BOLL
             </Button>
+            <Button
+              size="sm"
+              variant={showBbi ? "secondary" : "ghost"}
+              className="h-7 px-2.5 text-xs"
+              disabled={s.period === "minute"}
+              onClick={() => setShowBbi(!showBbi)}
+              title="BBI 多空指数：(MA3 + MA6 + MA12 + MA24) / 4"
+            >
+              BBI
+            </Button>
             <span className="ml-auto shrink-0 pl-2 text-[0.625rem] text-muted-foreground">
               {s.chartLoading ? "加载中…" : `${s.klines.length || s.trend?.points.length || 0} 条数据`}
             </span>
@@ -185,7 +201,7 @@ export default function StocksPage() {
             {s.period === "minute" ? (
               <TimeChart trend={s.trend} />
             ) : (
-              <KlineChart candles={s.klines} sub={s.sub} showBoll={s.showBoll} />
+              <KlineChart candles={s.klines} sub={s.sub} showBoll={s.showBoll} showBbi={showBbi} />
             )}
           </div>
         </section>

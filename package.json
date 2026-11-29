@@ -6,7 +6,10 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "tauri": "app\\node_modules\\.bin\\tauri.cmd",
-    "dev:stable": "app\\node_modules\\.bin\\tauri.cmd dev --no-watch"
+    "dev:stable": "app\\node_modules\\.bin\\tauri.cmd dev --no-watch",
+    "xiaxingqiu:install": "npm --prefix services/xiaxingqiu ci",
+    "xiaxingqiu:build": "npm --prefix services/xiaxingqiu run build",
+    "xiaxingqiu:start": "node scripts/start-xiaxingqiu.mjs"
   },
   "keywords": [],
   "author": "",
