@@ -300,23 +300,74 @@ pub async fn ledger_accounts(state: State<'_, AppState>) -> Result<Value, String
     mcp_tool(&state, &client()?, "promptAccountSelection", json!({"scope": "all"})).await
 }
 
+fn stock_account_args(fund_key: Option<String>, rzrq_fund_key: Option<String>, manual_id: Option<String>) -> Result<Value, String> {
+    if fund_key.is_none() && rzrq_fund_key.is_none() && manual_id.is_none() {
+        return Err("请至少选择一个要同步的账本账户".into());
+    }
+    Ok(json!({
+        "fundKey": fund_key.unwrap_or_default(),
+        "rzrqFundKey": rzrq_fund_key.unwrap_or_default(),
+        "manualId": manual_id.unwrap_or_default(),
+    }))
+}
+
 /// 查询股票账户持仓汇总（queryStockPosition），内层 JSON 原样返回给前端映射。
 #[tauri::command]
 pub async fn ledger_stock_positions(state: State<'_, AppState>,
     fund_key: Option<String>, rzrq_fund_key: Option<String>, manual_id: Option<String>) -> Result<Value, String> {
-    if fund_key.is_none() && rzrq_fund_key.is_none() && manual_id.is_none() {
-        return Err("请至少选择一个要同步的账本账户".into());
+    let accounts = stock_account_args(fund_key, rzrq_fund_key, manual_id)?;
+    mcp_tool(&state, &client()?, "queryStockPosition", accounts).await
+}
+
+/// 分页读取完整历史资金流水，前端只映射其中的买入和卖出记录。
+#[tauri::command]
+pub async fn ledger_stock_transactions(state: State<'_, AppState>,
+    fund_key: Option<String>, rzrq_fund_key: Option<String>, manual_id: Option<String>) -> Result<Value, String> {
+    let accounts = stock_account_args(fund_key, rzrq_fund_key, manual_id)?;
+    let http = client()?;
+    let end_date = chrono::Local::now().format("%Y%m%d").to_string();
+    let mut records = Vec::new();
+    let mut page = 1;
+    loop {
+        if page > 200 {
+            return Err("账本流水超过 40000 条，请通过账本文件分批导入更早的记录".into());
+        }
+        let mut arguments = accounts.clone();
+        arguments["page"] = json!(page.to_string());
+        arguments["count"] = json!("200");
+        arguments["startDate"] = json!("19900101");
+        arguments["endDate"] = json!(end_date);
+        let data = mcp_tool(&state, &http, "queryMoneyHistory", arguments).await?;
+        if data.get("error_code").is_some() || data.get("error_msg").is_some() {
+            let message = data["error_msg"].as_str().or_else(|| data["error_code"].as_str()).unwrap_or("账本流水查询失败");
+            return Err(message.into());
+        }
+        let list = data["list"].as_array().ok_or("账本流水返回格式异常：缺少 list")?;
+        let count = list.len();
+        records.extend(list.iter().cloned());
+        let max_page = data.get("maxPage").or_else(|| data.get("max_page"))
+            .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse::<u64>().ok()))
+            .unwrap_or(0);
+        if count == 0 || (max_page > 0 && page >= max_page) {
+            break;
+        }
+        page += 1;
     }
-    mcp_tool(&state, &client()?, "queryStockPosition", json!({
-        "fundKey": fund_key.unwrap_or_default(),
-        "rzrqFundKey": rzrq_fund_key.unwrap_or_default(),
-        "manualId": manual_id.unwrap_or_default(),
-    })).await
+    Ok(json!({"list": records, "startDate": "19900101", "endDate": end_date}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stock_account_arguments_keep_each_ledger_id_separate() {
+        let args = stock_account_args(Some("fund-1".into()), Some("margin-1".into()), Some("manual-1".into())).unwrap();
+        assert_eq!(args["fundKey"], "fund-1");
+        assert_eq!(args["rzrqFundKey"], "margin-1");
+        assert_eq!(args["manualId"], "manual-1");
+        assert!(stock_account_args(None, None, None).is_err());
+    }
 
     #[test]
     fn callback_query_extracts_code_and_state() {

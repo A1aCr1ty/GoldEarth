@@ -82,6 +82,8 @@ fn main() {
             "ledger_disconnect",
             "ledger_accounts",
             "ledger_stock_positions",
+            "ledger_stock_transactions",
+            "zettaranc_analyze",
             "prepare_archify_generation",
             "render_archify",
             "export_archify",

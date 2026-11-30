@@ -367,6 +367,47 @@ mod tests {
         assert!(!args.iter().any(|a| a.contains("sensitive-account-context")));
     }
 
+    #[tokio::test]
+    async fn account_review_kimi_large_prompt_round_trips_through_stdin() {
+        let dir = std::env::temp_dir().join(format!("goldearth-kimi-stdin-{}", uuid::Uuid::new_v4()));
+        let dist = dir.join("node_modules/@moonshot-ai/kimi-code/dist");
+        std::fs::create_dir_all(&dist).unwrap();
+        let shim = dir.join("kimi.cmd");
+        std::fs::write(&shim, "@echo off\r\n").unwrap();
+        std::fs::write(
+            dist.join("main.mjs"),
+            "const prompt = process.argv[process.argv.indexOf('--prompt') + 1];\nprocess.stdout.write(JSON.stringify({bytes: Buffer.byteLength(prompt), tail: prompt.slice(-5), multiline: prompt.includes('\\n')}));\n",
+        ).unwrap();
+        let agent = Agent {
+            id: "kimi-account".into(), name: "Kimi".into(), kind: crate::db::models::AgentKind::Kimi,
+            command: shim.to_string_lossy().into_owned(),
+            args: vec!["--output-format".into(), "stream-json".into(), "--prompt".into(), "{prompt}".into()],
+            description: None, enabled: true, created_at: String::new(),
+        };
+        let run: AgentRun = serde_json::from_value(serde_json::json!({
+            "id": "kimi-account-run", "agentId": "kimi-account", "prompt": "review",
+            "status": "running", "startedAt": "2026-11-30T00:00:00Z", "stockAccountId": "account-1"
+        })).unwrap();
+        assert!(super::should_pipe_prompt(&run, &agent));
+        let prompt = format!("第一行\n{}END!!", "持仓流水\n\"A&B\"".repeat(10_000));
+        let mut command = super::build_run_command(&agent, &prompt, None, None, true);
+        let args: Vec<_> = command.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(!args.iter().any(|a| a.contains("持仓流水")));
+        let mut child = command.spawn().expect("Node is required for the frontend and this input probe");
+        let mut stdin = child.stdin.take().expect("stdin must be piped");
+        use tokio::io::AsyncWriteExt;
+        stdin.write_all(prompt.as_bytes()).await.unwrap();
+        stdin.shutdown().await.unwrap();
+        drop(stdin);
+        let output = child.wait_with_output().await.unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["bytes"], prompt.len());
+        assert_eq!(value["tail"], "END!!");
+        assert_eq!(value["multiline"], true);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn macro_summary_with_read_only_globals_keeps_exec_flags_and_uses_stdin() {
         let agent = Agent {
@@ -1030,14 +1071,80 @@ pub fn build_command(
     cmd
 }
 
-fn should_pipe_prompt(run_record: &AgentRun, agent: &Agent) -> bool {
-    (run_record.stock_account_id.is_some()
-        || run_record.note_id.as_deref().is_some_and(|id| id.starts_with("macro:")))
-        && agent.kind == crate::db::models::AgentKind::Codex
-        && agent.args.iter().any(|arg| arg == "exec")
+#[cfg(windows)]
+const KIMI_STDIN_BOOTSTRAP: &str = r#"
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", chunk => input += chunk);
+process.stdin.on("end", () => {
+  const [entry, ...args] = process.argv.slice(1);
+  let hasPlaceholder = false;
+  const forwarded = args.map(arg => {
+    if (!arg.includes("{prompt}")) return arg;
+    hasPlaceholder = true;
+    return arg.split("{prompt}").join(input);
+  });
+  if (!hasPlaceholder) {
+    if (!forwarded.includes("--prompt") && !forwarded.includes("-p")) forwarded.push("--prompt");
+    forwarded.push(input);
+  }
+  process.argv = [process.execPath, entry, ...forwarded];
+  import(require("node:url").pathToFileURL(entry).href).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+});
+"#;
+
+#[cfg(windows)]
+fn build_kimi_stdin_command(
+    agent: &Agent,
+    bin_path: Option<&str>,
+    work_dir: Option<&std::path::Path>,
+) -> Option<Command> {
+    let program = resolve_program(&agent.command, bin_path);
+    if !is_batch_file(&program) {
+        return None;
+    }
+    let root = program.parent()?;
+    let entry = root.join("node_modules/@moonshot-ai/kimi-code/dist/main.mjs");
+    if !entry.is_file() {
+        return None;
+    }
+    let bundled_node = root.join("node.exe");
+    let node = if bundled_node.is_file() {
+        bundled_node
+    } else {
+        resolve_program("node", bin_path)
+    };
+    let mut command = Command::new(node);
+    command
+        .arg("-e")
+        .arg(KIMI_STDIN_BOOTSTRAP)
+        .arg(entry)
+        .args(&agent.args);
+    if let Some(dir) = work_dir {
+        command.current_dir(dir);
+    }
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::piped());
+    Some(command)
 }
 
-/// 账户复盘和视频字幕包含长文本，Codex exec 通过标准输入接收，避免 Windows 参数长度限制。
+fn should_pipe_prompt(run_record: &AgentRun, agent: &Agent) -> bool {
+    let long_context = run_record.stock_account_id.is_some()
+        || run_record.note_id.as_deref().is_some_and(|id| id.starts_with("macro:"));
+    long_context
+        && match agent.kind {
+            crate::db::models::AgentKind::Codex => agent.args.iter().any(|arg| arg == "exec"),
+            crate::db::models::AgentKind::Kimi => true,
+            _ => false,
+        }
+}
+
+/// 账户复盘和视频字幕包含长文本，通过标准输入接收，避免 Windows 参数长度限制。
 fn build_run_command(
     agent: &Agent,
     prompt: &str,
@@ -1045,6 +1152,13 @@ fn build_run_command(
     work_dir: Option<&std::path::Path>,
     pipe_prompt: bool,
 ) -> Command {
+    #[cfg(windows)]
+    if pipe_prompt && agent.kind == crate::db::models::AgentKind::Kimi {
+        if let Some(command) = build_kimi_stdin_command(agent, bin_path, work_dir) {
+            return command;
+        }
+    }
+    let pipe_prompt = pipe_prompt && agent.kind != crate::db::models::AgentKind::Kimi;
     let mut command = build_command(agent, if pipe_prompt { "-" } else { prompt }, bin_path, work_dir);
     if pipe_prompt { command.stdin(Stdio::piped()); }
     command

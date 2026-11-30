@@ -88,11 +88,14 @@ export default function StockAccountsPage() {
         <div className="flex gap-2">
           <Button size="sm" variant="ghost" disabled={!selected || market.loading} onClick={() => void market.refresh()}><RefreshCw className={`h-3.5 w-3.5 ${market.loading ? "animate-spin" : ""}`} />刷新行情</Button>
           <input ref={fileRef} type="file" accept=".xlsx,.csv,.txt,.tsv" className="hidden" onChange={(e) => void importFile(e.target.files?.[0])} />
-          {selected && <LedgerSyncDialog accountId={selected.id} onImported={(positions, summary) => {
+          {selected && <LedgerSyncDialog accountId={selected.id} onImported={(positions, transactions, summary) => {
             const current = accountsRef.current.find((a) => a.id === selected.id);
             if (!current) return;
             const now = new Date().toLocaleString("zh-CN", { hour12: false });
-            persist(accountsRef.current.map((a) => a.id === current.id ? { ...a, positions, sourceFile: "同花顺投资账本（在线同步）", sourceSheet: "在线接口", syncedAt: now } : a));
+            persist(accountsRef.current.map((a) => a.id === current.id ? {
+              ...a, positions, transactions: mergeTransactions(a.transactions ?? [], transactions), transactionsImportedAt: now,
+              sourceFile: "同花顺投资账本（在线同步）", sourceSheet: "在线接口", syncedAt: now,
+            } : a));
             setMessage(summary);
           }} />}
           <Button size="sm" variant="outline" disabled={!selected || importing} onClick={() => fileRef.current?.click()}><RefreshCw className={`h-3.5 w-3.5 ${importing ? "animate-spin" : ""}`} /> {importing ? "正在导入…" : "导入账本文件"}</Button>
@@ -114,7 +117,7 @@ export default function StockAccountsPage() {
                 <div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">{selected.syncedAt ? `最近导入 ${selected.syncedAt}` : "尚未导入"}</span><Button variant="ghost" size="sm" disabled={importing} title="删除账户" onClick={deleteAccount}><Trash2 className="h-4 w-4 text-muted-foreground" /></Button></div>
               </CardContent>
             </Card>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>行情每 10 秒刷新 · 最近获取 {market.fetchedAt || "尚未获取"} · 每只证券标注报价时间，闭市报价可能为上一交易日</span><span>数量与成本来自最近导入，新增买卖需重新导入账本</span></div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>行情每 10 秒刷新 · 最近获取 {market.fetchedAt || "尚未获取"} · 每只证券标注报价时间，闭市报价可能为上一交易日</span><span>数量与成本来自最近导入，新增买卖需重新同步或导入账本</span></div>
             {market.error && <p role="status" className="text-xs text-destructive">{market.error}</p>}
             <nav aria-label="账户功能" className="flex flex-wrap gap-1 border-b pb-2">{[["overview", "持仓概览"], ["analysis", "持仓分析"], ["swing", "波段操作"], ["transactions", "买卖流水"]].map(([key, label]) => <Button key={key} variant={tab === key ? "secondary" : "ghost"} size="sm" onClick={() => setTab(key)} aria-current={tab === key ? "page" : undefined}>{label}</Button>)}</nav>
             {tab === "analysis" && <AccountReviewPanel key={`analysis-${selected.id}`} account={{...selected, positions: valuedPositions}} quotes={market.quotes} quoteError={market.error} />}
@@ -135,7 +138,7 @@ export default function StockAccountsPage() {
           </> : <Card><CardContent className="flex flex-col items-center px-6 py-16 text-center"><Wallet className="mb-3 h-9 w-9 text-muted-foreground/50" /><div className="font-medium">添加你的第一个股票账户</div><p className="mt-1 text-sm text-muted-foreground">每个账户独立保存持仓快照和同步时间。</p><Button className="mt-4" onClick={() => setDialogOpen(true)}><Plus className="h-4 w-4" />添加账户</Button></CardContent></Card>}
 
           {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
-          <div className="flex items-start gap-2 rounded-lg border bg-muted/20 p-3 text-xs leading-5 text-muted-foreground"><CircleHelp className="mt-0.5 h-4 w-4 shrink-0" /><span>XLSX 同时读取持仓、交易记录和已清仓结果；流水重复导入会合并去重。未带账号的汇总数据归入当前账户。行情更新的是已有持仓的估值，导入后的新成交、分红与费用需重新导入；持有盈亏为估算值。文件在本机解析。</span></div>
+          <div className="flex items-start gap-2 rounded-lg border bg-muted/20 p-3 text-xs leading-5 text-muted-foreground"><CircleHelp className="mt-0.5 h-4 w-4 shrink-0" /><span>XLSX 同时读取持仓、交易记录和已清仓结果；流水重复导入会合并去重。未带账号的汇总数据归入当前账户。行情更新的是已有持仓的估值，同步后的新成交需重新同步，分红与费用需通过账本文件导入；持有盈亏为估算值。文件在本机解析。</span></div>
         </div>
       </div>
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

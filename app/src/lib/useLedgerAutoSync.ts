@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
-import { ledgerSync, mapLedgerPositions } from "./ledgerSync";
+import { ledgerSync, mapLedgerPositions, mapLedgerTransactions } from "./ledgerSync";
 import { dayKey, loadAutoSyncConfig, loadLedgerLink, saveAutoSyncConfig, shouldAutoGeneratePlan, shouldAutoSync } from "./ledgerAutoSync";
-import type { StockAccount } from "./stockAccountImport";
+import { mergeTransactions, type StockAccount } from "./stockAccountImport";
 
 /**
- * 每个交易日 09:00 起自动同步一次投资账本持仓（开盘前）；
+ * 每个交易日 09:00 起自动同步一次投资账本持仓和买卖流水（开盘前）；
  * 若当时应用未运行，则在当天首次打开时补同步。
  * 只处理手动同步过、已保存账本关联的账户；法定节假日不做特殊判断。
  * 开启自动生成后，仅对本轮同步成功的账户调用一次方案生成器。
@@ -47,12 +47,16 @@ export function useLedgerAutoSync(
           try {
             const payload = await ledgerSync.stockPositions(link);
             const positions = mapLedgerPositions(payload);
+            const transactionPayload = await ledgerSync.stockTransactions(link);
+            const transactions = mapLedgerTransactions(transactionPayload);
             const index = next.findIndex((item) => item.id === account.id);
             if (index < 0) continue;
+            const now = new Date().toLocaleString("zh-CN", { hour12: false });
             next[index] = {
               ...next[index], positions,
+              transactions: mergeTransactions(next[index].transactions ?? [], transactions), transactionsImportedAt: now,
               sourceFile: "同花顺投资账本（在线同步）", sourceSheet: "自动同步",
-              syncedAt: new Date().toLocaleString("zh-CN", { hour12: false }),
+              syncedAt: now,
             };
             synced.push(account.name);
             syncedAccounts.push(next[index]);

@@ -7,7 +7,7 @@ import { buildPlanDocumentMarkdown, planDocumentTitle } from "./stockPlanDocumen
 import type { StockAccount } from "./stockAccountImport";
 import type { AgentRun, Quote } from "@/types";
 
-export const DAILY_OPERATION_PLAN_PROMPT = "请根据今天刚同步的账户持仓、已有交易计划、交易流水、最新行情和日K，生成本日操作方案。先列数据时点、覆盖范围与缺失信息，再按“今日优先动作、各持仓触发条件、仓位与风险约束、失效条件与复核时间”输出。逐项明确持有、减仓、加仓、卖出或观望，给出可执行且不追高的触发条件；不编造未提供的现金、基本面或精确仓位。只提供分析，不执行交易。";
+export const DAILY_OPERATION_PLAN_PROMPT = "请根据今天刚同步的账户持仓、已有交易计划、交易流水、最新行情、日K、Zettaranc 只读指标与知识库规则，生成本日操作方案。先列数据时点、覆盖范围与缺失信息，再按“今日优先动作、各持仓触发条件、仓位与风险约束、失效条件与复核时间”输出。逐项明确持有、减仓、加仓、卖出或观望，给出可执行且不追高的触发条件；不编造未提供的现金、基本面或精确仓位。只提供分析，不执行交易。";
 
 const isFinished = (run: AgentRun | undefined): run is AgentRun => !!run && run.status !== "pending" && run.status !== "running";
 
@@ -45,10 +45,12 @@ export async function generateDailyOperationPlans(accounts: StockAccount[]): Pro
   for (const account of accounts) {
     try {
       const codes = reviewSymbols(account, "all");
+      const zettarancPromise = Promise.allSettled(codes.map((code) => tauri.zettarancAnalyze(code)));
       const [quoteResult, ...chartResults] = await Promise.allSettled([
         codes.length ? tauri.stockQuotes(codes) : Promise.resolve([] as Quote[]),
         ...codes.map((code) => tauri.stockKline(code, "day", 500)),
       ]);
+      const toolResults = await zettarancPromise;
       const latestQuotes: Record<string, Quote> = {};
       let quoteError = "";
       if (quoteResult.status === "fulfilled") {
@@ -65,13 +67,17 @@ export async function generateDailyOperationPlans(accounts: StockAccount[]): Pro
         bars: result.status === "fulfilled" ? result.value as import("@/types").Candle[] : [],
         error: result.status === "rejected" ? errorText(result.reason) : undefined,
       }));
+      const zettarancResults = toolResults.map((result, index) => ({
+        code: codes[index],
+        ...(result.status === "fulfilled" ? { data: result.value } : { error: String(result.reason) }),
+      }));
       const context = buildAccountReviewContext(account, latestQuotes, charts, {
         focus: "all",
         horizon: config.planHorizon,
         riskBudget: config.planRiskBudget,
         quoteError,
         asOf: new Date().toISOString(),
-      });
+      }, zettarancResults);
       const run = await useAgents.getState().run(
         agent.id,
         DAILY_OPERATION_PLAN_PROMPT,

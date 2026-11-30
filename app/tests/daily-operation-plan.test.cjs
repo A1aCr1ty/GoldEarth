@@ -37,6 +37,10 @@ const tauri = {
   async stockKline(code) {
     return [{ date: '2026-11-27', open: 12, close: 12.34, high: 12.5, low: 11.8, volume: 1000, code }];
   },
+  async zettarancAnalyze(code) {
+    if (code === '588170') throw new Error('本地指标尚未同步');
+    return { tsCode: `${code}.SH`, analysis: { diagnosis: { sell_score: 4 } }, knowledgeRoot: 'C:/kb' };
+  },
   async createNote(input) { return createNoteImplementation(input); },
 };
 
@@ -46,11 +50,12 @@ const stubs = {
   '@/lib/stockAccountMarket': { accountQuoteCode: (code) => code },
   '@/lib/stockAccountReview': {
     reviewSymbols: (account) => account.positions.map((position) => position.code),
-    buildAccountReviewContext: (account, quotes, charts, options) => JSON.stringify({
+    buildAccountReviewContext: (account, quotes, charts, options, zettaranc) => JSON.stringify({
       accountId: account.id,
       quotes: Object.keys(quotes),
       charts: charts.map((chart) => chart.code),
       options,
+      zettaranc,
     }),
   },
   './ledgerAutoSync': {
@@ -115,6 +120,10 @@ test('同步成功后逐账户运行 AI 并自动保存每日 Markdown 方案', 
   assert.equal(context.options.horizon, '波段（数周）');
   assert.equal(context.options.riskBudget, '均衡，接受中等波动');
   assert.deepEqual(Array.from(context.quotes), ['601899']);
+  assert.equal(context.zettaranc[0].data.analysis.diagnosis.sell_score, 4);
+  const secondContext = JSON.parse(runCalls[1][4]);
+  assert.match(secondContext.zettaranc[0].error, /本地指标尚未同步/);
+  assert.equal(notes.length, 2, '单只股票的 Zettaranc 失败不阻断其他账户或方案');
   assert.equal(notes[0].categoryId, null);
   assert.equal(notes[0].format, 'markdown');
   assert.deepEqual(Array.from(notes[0].tags), ['股票账户', '操作方案', '每日自动']);

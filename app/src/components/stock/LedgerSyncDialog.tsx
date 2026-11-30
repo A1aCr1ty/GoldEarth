@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { CloudDownload, Loader2, LogOut } from "lucide-react";
+import { CloudDownload, Loader2, LogOut, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ledgerSync, mapLedgerPositions, type LedgerAccountGroups, type LedgerStatus } from "@/lib/ledgerSync";
+import { ledgerSync, mapLedgerPositions, mapLedgerTransactions, type LedgerAccountGroups, type LedgerStatus } from "@/lib/ledgerSync";
 import { loadAutoSyncConfig, saveAutoSyncConfig, saveLedgerLink } from "@/lib/ledgerAutoSync";
-import type { Position } from "@/lib/stockAccountImport";
+import type { AccountTransaction, Position } from "@/lib/stockAccountImport";
 
 const STOCK_GROUPS: { key: string; label: string; param: string }[] = [
   { key: "fund_key", label: "股票账户", param: "fundKey" },
@@ -12,7 +12,7 @@ const STOCK_GROUPS: { key: string; label: string; param: string }[] = [
   { key: "manual_id", label: "手工记账账户", param: "manualId" },
 ];
 
-export function LedgerSyncDialog({ accountId, onImported }: { accountId: string; onImported: (positions: Position[], summary: string) => void }) {
+export function LedgerSyncDialog({ accountId, onImported }: { accountId: string; onImported: (positions: Position[], transactions: AccountTransaction[], summary: string) => void }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<LedgerStatus | null>(null);
   const [groups, setGroups] = useState<LedgerAccountGroups | null>(null);
@@ -32,6 +32,7 @@ export function LedgerSyncDialog({ accountId, onImported }: { accountId: string;
   }, [open]);
 
   async function loadAccounts() {
+    setBusy("accounts"); setError("");
     try {
       const result = await ledgerSync.accounts();
       setGroups(result);
@@ -42,6 +43,7 @@ export function LedgerSyncDialog({ accountId, onImported }: { accountId: string;
       }
       setSelected(next);
     } catch (e) { setError(`读取账本账户失败：${e}`); }
+    finally { setBusy(""); }
   }
 
   async function connect() {
@@ -64,11 +66,13 @@ export function LedgerSyncDialog({ accountId, onImported }: { accountId: string;
     try {
       const payload = await ledgerSync.stockPositions(input);
       const positions = mapLedgerPositions(payload);
+      const transactionPayload = await ledgerSync.stockTransactions(input);
+      const transactions = mapLedgerTransactions(transactionPayload);
       // 手动同步成功即建立账本关联，自动同步只处理已关联的账户。
       saveLedgerLink(accountId, input);
-      onImported(positions, `已从投资账本在线同步 ${positions.length} 条持仓（${Object.keys(input).length} 个账本账户）`);
+      onImported(positions, transactions, `已从投资账本在线同步 ${positions.length} 条持仓、${transactions.length} 条买卖流水（${Object.keys(input).length} 个账本账户）`);
       setOpen(false);
-    } catch (e) { setError(`同步持仓失败：${e}`); }
+    } catch (e) { setError(`同步账本数据失败：${e}`); }
     finally { setBusy(""); }
   }
 
@@ -76,7 +80,7 @@ export function LedgerSyncDialog({ accountId, onImported }: { accountId: string;
     <Button size="sm" variant="outline" onClick={() => setOpen(true)}><CloudDownload className="h-3.5 w-3.5" />同步投资账本</Button>
     <Dialog open={open} onOpenChange={(next) => { if (!busy) setOpen(next); }}>
       <DialogContent>
-        <DialogHeader><DialogTitle>同花顺投资账本 · 在线同步</DialogTitle><DialogDescription>通过投资账本官方远程接口读取持仓。首次使用会在浏览器中完成 OAuth 授权，凭证只保存在本机，账号密码不经由 GoldEarth 收集。</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>同花顺投资账本 · 在线同步</DialogTitle><DialogDescription>通过投资账本官方远程接口读取持仓和完整历史买卖流水。首次使用会在浏览器中完成 OAuth 授权，凭证只保存在本机，账号密码不经由 GoldEarth 收集。</DialogDescription></DialogHeader>
         <div className="space-y-3 py-1 text-sm">
           {status === null && !error && <p className="flex items-center gap-2 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />正在检查授权状态…</p>}
           {status && !status.connected && <div className="space-y-2">
@@ -97,8 +101,12 @@ export function LedgerSyncDialog({ accountId, onImported }: { accountId: string;
                 {entries[0].lastSyncTime && <span className="ml-auto text-xs text-muted-foreground">账本同步 {entries[0].lastSyncTime}</span>}
               </label>;
             })}
-            {STOCK_GROUPS.every((group) => !(groups[group.key] ?? []).length) && <p className="text-muted-foreground">账本中没有可同步的股票账户。</p>}
-            <p className="text-xs leading-5 text-muted-foreground">同步会替换当前账户的持仓快照，数量与成本以账本为准；可用数量接口不提供，显示为"—"。基金账户暂不支持在线同步，可继续用 Excel 导入。</p>
+            {STOCK_GROUPS.every((group) => !(groups[group.key] ?? []).length) && <div className="space-y-2 rounded-md border p-3">
+              <p>当前授权账号下没有可同步的股票账户。</p>
+              <p className="text-xs leading-5 text-muted-foreground">请先在同花顺投资账本 PC 端添加并同步股票账户，或新建手工股票账户，完成后点击「刷新账户」。不需要解除授权。</p>
+              <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void loadAccounts()}><RefreshCw className={`h-3.5 w-3.5 ${busy === "accounts" ? "animate-spin" : ""}`} />{busy === "accounts" ? "正在刷新…" : "刷新账户"}</Button>
+            </div>}
+            <p className="text-xs leading-5 text-muted-foreground">同步会替换当前账户的持仓快照，数量与成本以账本为准；买入和卖出流水会合并去重，已有其他流水保留。可用数量接口不提供，显示为"—"。基金账户暂不支持在线同步，可继续用 Excel 导入。</p>
           </div>}
           {status?.connected && <label className="flex items-start gap-2 rounded-md border bg-muted/20 p-2 text-xs leading-5">
             <input type="checkbox" className="mt-1" checked={autoSync} disabled={!!busy} onChange={(e) => { setAutoSync(e.target.checked); saveAutoSyncConfig({ enabled: e.target.checked }); }} />
@@ -109,7 +117,7 @@ export function LedgerSyncDialog({ accountId, onImported }: { accountId: string;
         <DialogFooter>
           {status?.connected && <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void ledgerSync.disconnect().then(() => { setStatus({ connected: false, expires_at: 0 }); setGroups(null); }).catch((e) => setError(String(e)))}><LogOut className="h-3.5 w-3.5" />解除授权</Button>}
           <Button variant="outline" disabled={!!busy} onClick={() => setOpen(false)}>取消</Button>
-          <Button disabled={!!busy || !status?.connected || !groups} onClick={() => void sync()}>{busy === "sync" ? "正在同步…" : "同步持仓到当前账户"}</Button>
+          <Button disabled={!!busy || !status?.connected || !groups || !STOCK_GROUPS.some((group) => selected[group.key])} onClick={() => void sync()}>{busy === "sync" ? "正在同步…" : "同步持仓和流水到当前账户"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

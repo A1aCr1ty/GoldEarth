@@ -15,9 +15,10 @@ export function reviewSymbols(account: StockAccount, focus: string) {
 }
 
 export interface ReviewChart { code: string; bars: Candle[]; error?: string }
+export interface ZettarancReviewResult { code: string; data?: unknown; error?: string }
 export interface ReviewOptions { focus: string; horizon: string; riskBudget: string; quoteError: string; asOf: string }
 
-export function buildAccountReviewContext(account: StockAccount, quotes: Record<string, Quote>, charts: ReviewChart[], options: ReviewOptions) {
+export function buildAccountReviewContext(account: StockAccount, quotes: Record<string, Quote>, charts: ReviewChart[], options: ReviewOptions, zettarancResults: ZettarancReviewResult[] = []) {
   const matches = (code: string) => options.focus === "all" || code === options.focus;
   const positions = account.positions.filter((p) => matches(p.code));
   const allTransactions = (account.transactions ?? []).filter((t) => matches(t.code));
@@ -54,6 +55,11 @@ export function buildAccountReviewContext(account: StockAccount, quotes: Record<
     planCoverage: { total: plans.length, included: Math.min(plans.length, 30) },
     savedTradePlans: plans.slice(0, 30).map(p => ({ code: p.code, name: p.name, horizon: p.horizon, intent: p.intent, quantity: p.quantity, referencePrice: p.referencePrice, takeProfit: p.takeProfit, stopLoss: p.stopLoss, ...planThresholds(p), objective: p.objective, expiresOn: p.expiresOn, status: p.status, updatedAt: p.updatedAt })),
     history,
+    zettaranc: {
+      command: "zt analyze <ts_code> --days 250 --json（由 GoldEarth 只读调用）",
+      knowledgeRoot: "~/.agents/knowledge/zettaranc-knowledge",
+      results: zettarancResults,
+    },
   };
   return [
     "你是用户的股票账户复盘助手。每轮都以本次提供的数据为准，旧会话的价格和持仓可能已经过时。",
@@ -65,6 +71,8 @@ export function buildAccountReviewContext(account: StockAccount, quotes: Record<
     "最多提供120条最新流水、30条清仓结果和5只股票的行情；必须说明覆盖范围，不把样本结论推广成完整历史。缺失报价、成交、现金、持有周期或风险预算应明确指出。",
     "后续建议按情景给出依据、触发条件、失效条件与风险，不保证收益。没有最新财报公告时不得捏造基本面结论；只提供分析，不执行交易。",
     "提供了 savedTradePlans 时，操作建议必须结合这些计划的目标、周期、止盈止损与执行条件逐条评估，解释维持或调整理由，给出当前动作与后续步骤，不擅自放宽风险约束。计划与导入持仓可能不同步，计划数量不是已成交数量；草稿不是已启用的跟踪计划。",
+    "zettaranc.results 是本机 zettaranc-skill 的只读分析结果，不需要再次调用 zt。引用其中的指标、评分或信号时必须保留 ts_code 和数据日期，并与本轮报价、日K交叉核验；error 表示该工具不可用或数据不足，必须明确降级，不得把缺失指标当成 0 或 false。",
+    "持仓分析同时参考 zettaranc-knowledge。先读知识库 wiki/zettaranc/index.md，再按问题读取 concepts 下的相关页面；快速规则可查 ~/.agents/skills/zettaranc/references。知识库只读，不执行同步、交易、自我优化或知识写入。引用规则时给出来源页面；不同来源冲突时保留分歧，不强行套用。只参考分析框架，不扮演或冒充其作者。",
     JSON.stringify(data),
   ].join("\n");
 }

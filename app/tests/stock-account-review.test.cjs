@@ -71,3 +71,19 @@ test('single-security review excludes other positions, transactions and quote en
   assert.equal(data.transactions.length, 1);
   assert.equal(data.quotes.sz000002, undefined);
 });
+
+test('Zettaranc results and failures join review context with read-only knowledge guidance', () => {
+  const account = { positions: [position], transactions: [] };
+  const analysis = { tsCode: '000001.SZ', analysis: { indicators: { kdj: { j: -12 } } }, knowledgeRoot: 'C:/kb' };
+  const text = buildAccountReviewContext(account, {}, [], { focus: 'all', asOf: '2026-10-31T00:00:00Z', horizon: '', riskBudget: '', quoteError: '' }, [
+    { code: 'sz000001', data: analysis },
+    { code: 'sh600000', error: '数据不足' },
+  ]);
+  const data = JSON.parse(text.split('\n').at(-1));
+  assert.equal(data.zettaranc.results[0].data.analysis.indicators.kdj.j, -12);
+  assert.equal(data.zettaranc.results[1].error, '数据不足');
+  assert.match(data.zettaranc.command, /--json/);
+  assert.match(text, /wiki\/zettaranc\/index\.md/);
+  assert.match(text, /知识库只读/);
+  assert.match(text, /不得把缺失指标当成 0 或 false/);
+});

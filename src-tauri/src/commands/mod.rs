@@ -24,6 +24,7 @@ pub mod trackers;
 pub mod trending;
 pub mod travel;
 pub mod weather;
+pub mod zettaranc;
 
 use std::sync::Arc;
 

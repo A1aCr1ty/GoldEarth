@@ -127,6 +127,8 @@ commands.allow = [
   "ledger_disconnect",
   "ledger_accounts",
   "ledger_stock_positions",
+  "ledger_stock_transactions",
+  "zettaranc_analyze",
   "stock_quote",
   "stock_quotes",
   "stock_trends",
