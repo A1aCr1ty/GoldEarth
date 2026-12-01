@@ -9,7 +9,9 @@
     "dev:stable": "app\\node_modules\\.bin\\tauri.cmd dev --no-watch",
     "xiaxingqiu:install": "npm --prefix services/xiaxingqiu ci",
     "xiaxingqiu:build": "npm --prefix services/xiaxingqiu run build",
-    "xiaxingqiu:start": "node scripts/start-xiaxingqiu.mjs"
+    "xiaxingqiu:start": "node scripts/start-xiaxingqiu.mjs",
+    "xiaxingqiu:autostart": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/xiaxingqiu-autostart.ps1",
+    "xiaxingqiu:autostart:remove": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/xiaxingqiu-autostart.ps1 -Remove"
   },
   "keywords": [],
   "author": "",

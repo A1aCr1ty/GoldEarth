@@ -84,6 +84,7 @@ fn main() {
             "ledger_stock_positions",
             "ledger_stock_transactions",
             "zettaranc_analyze",
+            "zettaranc_knowledge",
             "prepare_archify_generation",
             "render_archify",
             "export_archify",

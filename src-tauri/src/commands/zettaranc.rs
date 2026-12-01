@@ -1,6 +1,12 @@
 use serde_json::{json, Value};
-use std::{path::PathBuf, process::Stdio, time::Duration};
-use tokio::process::Command;
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{io::AsyncWriteExt, process::Command};
+
+static ZETTARANC_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn home_dir() -> Result<PathBuf, String> {
     std::env::var_os("USERPROFILE")
@@ -19,11 +25,28 @@ fn install_root() -> Result<PathBuf, String> {
         .join("zettaranc-perspective"))
 }
 
-fn zt_executable(root: &std::path::Path) -> PathBuf {
+fn knowledge_root() -> Result<PathBuf, String> {
+    if let Some(root) = std::env::var_os("ZETTARANC_KB_PATH") {
+        return Ok(PathBuf::from(root));
+    }
+    Ok(home_dir()?
+        .join(".agents")
+        .join("knowledge")
+        .join("zettaranc-knowledge"))
+}
+
+fn zt_executable(root: &Path) -> PathBuf {
     #[cfg(windows)]
     return root.join(".venv").join("Scripts").join("zt.exe");
     #[cfg(not(windows))]
     root.join(".venv").join("bin").join("zt")
+}
+
+fn python_executable(root: &Path) -> PathBuf {
+    #[cfg(windows)]
+    return root.join(".venv").join("Scripts").join("python.exe");
+    #[cfg(not(windows))]
+    root.join(".venv").join("bin").join("python")
 }
 
 fn zettaranc_ts_code(code: &str) -> Result<String, String> {
@@ -75,54 +98,131 @@ fn validate_analysis(analysis: &Value) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub async fn zettaranc_analyze(code: String) -> Result<Value, String> {
-    let ts_code = zettaranc_ts_code(&code)?;
-    let root = install_root()?;
-    let installed = zt_executable(&root);
+fn zt_command(root: &Path, knowledge: &Path) -> Command {
+    let installed = zt_executable(root);
     let program = if installed.is_file() {
         installed
     } else {
         PathBuf::from("zt")
     };
-    let knowledge = std::env::var_os("ZETTARANC_KB_PATH")
-        .map(PathBuf::from)
-        .unwrap_or(
-            home_dir()?
-                .join(".agents")
-                .join("knowledge")
-                .join("zettaranc-knowledge"),
-        );
     let mut command = Command::new(program);
     command
-        .arg("analyze")
-        .arg(&ts_code)
-        .arg("--days")
-        .arg("250")
-        .arg("--json")
+        .current_dir(root)
         .env("PYTHONIOENCODING", "utf-8")
-        .env("ZETTARANC_KB_PATH", &knowledge)
+        .env("ZETTARANC_KB_PATH", knowledge)
+        .env("DB_PATH", root.join("data").join("stock_data.db"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    if root.is_dir() {
-        command.current_dir(&root);
-    }
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let output = tokio::time::timeout(Duration::from_secs(120), command.output())
+    command
+}
+
+async fn run_command(
+    command: &mut Command,
+    seconds: u64,
+    timeout: &str,
+) -> Result<std::process::Output, String> {
+    tokio::time::timeout(Duration::from_secs(seconds), command.output())
         .await
-        .map_err(|_| "Zettaranc 分析超过 2 分钟，已停止".to_string())?
-        .map_err(|error| format!("无法启动 Zettaranc：{error}"))?;
-    if !output.status.success() {
-        let detail = if output.stderr.is_empty() {
-            output_tail(&output.stdout)
-        } else {
-            output_tail(&output.stderr)
-        };
-        return Err(format!("Zettaranc 分析失败：{detail}"));
+        .map_err(|_| timeout.to_string())?
+        .map_err(|error| format!("无法启动 Zettaranc：{error}"))
+}
+
+fn ensure_success(output: &std::process::Output, action: &str) -> Result<(), String> {
+    if output.status.success() {
+        return Ok(());
     }
+    let detail = if output.stderr.is_empty() {
+        output_tail(&output.stdout)
+    } else {
+        output_tail(&output.stderr)
+    };
+    Err(format!("{action}失败：{detail}"))
+}
+
+async fn seed_klines(
+    root: &Path,
+    knowledge: &Path,
+    ts_code: &str,
+    bars: &[crate::market::types::Candle],
+) -> Result<Value, String> {
+    if bars.len() < 120 {
+        return Err(format!(
+            "Zettaranc 至少需要 120 根有效日K，当前只有 {} 根",
+            bars.len()
+        ));
+    }
+    let initialized = run_command(
+        zt_command(root, knowledge).arg("sync").arg("init"),
+        30,
+        "Zettaranc 初始化超时",
+    )
+    .await?;
+    ensure_success(&initialized, "Zettaranc 初始化")?;
+
+    let mut command = Command::new(python_executable(root));
+    command
+        .arg("-c")
+        .arg(include_str!("../../resources/zettaranc/seed_klines.py"))
+        .arg(ts_code)
+        .current_dir(root)
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("DB_PATH", root.join("data").join("stock_data.db"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("无法启动 Zettaranc 行情写入：{error}"))?;
+    let payload = serde_json::to_vec(bars).map_err(|error| error.to_string())?;
+    child
+        .stdin
+        .take()
+        .ok_or("无法打开 Zettaranc 行情输入")?
+        .write_all(&payload)
+        .await
+        .map_err(|error| format!("写入 Zettaranc 行情失败：{error}"))?;
+    let output = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
+        .await
+        .map_err(|_| "Zettaranc 行情写入超时".to_string())?
+        .map_err(|error| format!("Zettaranc 行情写入失败：{error}"))?;
+    ensure_success(&output, "Zettaranc 行情写入")?;
+    serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("Zettaranc 行情写入结果无效：{error}"))
+}
+
+#[tauri::command]
+pub async fn zettaranc_analyze(
+    code: String,
+    bars: Vec<crate::market::types::Candle>,
+) -> Result<Value, String> {
+    let _guard = ZETTARANC_RUN.lock().await;
+    let ts_code = zettaranc_ts_code(&code)?;
+    let root = install_root()?;
+    if !root.is_dir() {
+        return Err("未找到 Zettaranc 安装目录".into());
+    }
+    let knowledge = knowledge_root()?;
+    let market_data = seed_klines(&root, &knowledge, &ts_code, &bars).await?;
+    let output = run_command(
+        zt_command(&root, &knowledge)
+            .arg("analyze")
+            .arg(&ts_code)
+            .arg("--days")
+            .arg("250")
+            .arg("--json")
+            .env("DATA_MODE", "websearch"),
+        120,
+        "Zettaranc 分析超过 2 分钟，已停止",
+    )
+    .await?;
+    ensure_success(&output, "Zettaranc 分析")?;
     let analysis: Value = serde_json::from_slice(&output.stdout).map_err(|error| {
         format!(
             "Zettaranc 返回了无效 JSON：{error}；{}",
@@ -133,8 +233,47 @@ pub async fn zettaranc_analyze(code: String) -> Result<Value, String> {
     Ok(json!({
         "tsCode": ts_code,
         "analysis": analysis,
+        "marketData": market_data,
         "knowledgeRoot": knowledge,
     }))
+}
+
+fn knowledge_paths(horizon: &str) -> Vec<&'static str> {
+    let mut paths = vec![
+        "wiki/zettaranc/concepts/01-体系总览/交易闭环.md",
+        "wiki/zettaranc/concepts/05-资金仓位/底仓与动态仓.md",
+        "wiki/zettaranc/concepts/05-资金仓位/去弱留强.md",
+        "wiki/zettaranc/concepts/07-心法哲学/防守哲学.md",
+    ];
+    if horizon.contains("中长期") {
+        paths.push("wiki/zettaranc/concepts/05-资金仓位/新曼城阵容.md");
+        paths.push("wiki/zettaranc/concepts/07-心法哲学/价投真相与实操法则.md");
+    } else {
+        paths.push("wiki/zettaranc/concepts/01-体系总览/七层应对.md");
+        paths.push("wiki/zettaranc/concepts/03-买卖信号/B1建仓波.md");
+    }
+    paths
+}
+
+fn read_knowledge(root: &Path, horizon: &str) -> Result<Value, String> {
+    if !root.is_dir() {
+        return Err(format!("未找到 Zettaranc 知识库：{}", root.display()));
+    }
+    let mut documents = Vec::new();
+    for relative in knowledge_paths(horizon) {
+        let content = std::fs::read_to_string(root.join(relative))
+            .map_err(|error| format!("读取知识库页面 {relative} 失败：{error}"))?;
+        if content.len() > 100_000 {
+            return Err(format!("知识库页面过大，已停止加载：{relative}"));
+        }
+        documents.push(json!({"path": relative, "content": content}));
+    }
+    Ok(json!({"source": "zettaranc-knowledge", "documents": documents}))
+}
+
+#[tauri::command]
+pub fn zettaranc_knowledge(horizon: Option<String>) -> Result<Value, String> {
+    read_knowledge(&knowledge_root()?, horizon.as_deref().unwrap_or(""))
 }
 
 #[cfg(test)]
@@ -161,11 +300,42 @@ mod tests {
 
     #[test]
     fn executable_lives_inside_the_isolated_environment() {
-        let path = zt_executable(std::path::Path::new("root"));
+        let path = zt_executable(Path::new("root"));
         assert!(path.ends_with(if cfg!(windows) {
             ".venv/Scripts/zt.exe"
         } else {
             ".venv/bin/zt"
         }));
+    }
+
+    #[test]
+    fn knowledge_is_selected_by_holding_horizon() {
+        let short = knowledge_paths("波段（数周）");
+        let long = knowledge_paths("中长期（数月及以上）");
+        assert!(short.iter().any(|path| path.contains("七层应对")));
+        assert!(short.iter().any(|path| path.contains("B1建仓波")));
+        assert!(long.iter().any(|path| path.contains("新曼城阵容")));
+        assert!(long.iter().any(|path| path.contains("价投真相")));
+        assert!(short
+            .iter()
+            .all(|path| path.contains("底仓与动态仓") || !path.contains("新曼城阵容")));
+    }
+
+    #[test]
+    fn knowledge_content_is_loaded_from_local_pages() {
+        let root =
+            std::env::temp_dir().join(format!("goldearth-zettaranc-kb-{}", uuid::Uuid::new_v4()));
+        for relative in knowledge_paths("") {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, format!("# {relative}\n规则内容")).unwrap();
+        }
+        let value = read_knowledge(&root, "").unwrap();
+        assert_eq!(value["documents"].as_array().unwrap().len(), 6);
+        assert!(value["documents"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("规则内容"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

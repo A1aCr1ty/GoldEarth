@@ -129,6 +129,7 @@ commands.allow = [
   "ledger_stock_positions",
   "ledger_stock_transactions",
   "zettaranc_analyze",
+  "zettaranc_knowledge",
   "stock_quote",
   "stock_quotes",
   "stock_trends",

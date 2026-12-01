@@ -78,12 +78,13 @@ test('Zettaranc results and failures join review context with read-only knowledg
   const text = buildAccountReviewContext(account, {}, [], { focus: 'all', asOf: '2026-10-31T00:00:00Z', horizon: '', riskBudget: '', quoteError: '' }, [
     { code: 'sz000001', data: analysis },
     { code: 'sh600000', error: '数据不足' },
-  ]);
+  ], { data: { documents: [{ path: 'wiki/zettaranc/concepts/交易闭环.md', content: '止损规则' }] } });
   const data = JSON.parse(text.split('\n').at(-1));
   assert.equal(data.zettaranc.results[0].data.analysis.indicators.kdj.j, -12);
   assert.equal(data.zettaranc.results[1].error, '数据不足');
   assert.match(data.zettaranc.command, /--json/);
-  assert.match(text, /wiki\/zettaranc\/index\.md/);
+  assert.equal(data.zettaranc.knowledge.data.documents[0].content, '止损规则');
+  assert.match(text, /无需再访问文件系统或远程仓库/);
   assert.match(text, /知识库只读/);
   assert.match(text, /不得把缺失指标当成 0 或 false/);
 });

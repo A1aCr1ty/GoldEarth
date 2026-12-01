@@ -91,12 +91,11 @@ export function AccountReviewPanel({ account, quotes, quoteError }: { account: S
     try {
       await initStream();
       const codes = reviewSymbols(account, focus);
-      const zettarancPromise = Promise.allSettled(codes.map((code) => tauri.zettarancAnalyze(code)));
+      const knowledgePromise = tauri.zettarancKnowledge(horizon).then((data) => ({ data }), (error) => ({ error: String(error) }));
       const [quoteResult, ...chartResults] = await Promise.allSettled([
         codes.length ? tauri.stockQuotes(codes) : Promise.resolve([] as Quote[]),
         ...codes.map((code) => tauri.stockKline(code, "day", 500)),
       ]);
-      const toolResults = await zettarancPromise;
       const latestQuotes = { ...quotes };
       let marketError = quoteError;
       if (quoteResult.status === "fulfilled") {
@@ -108,12 +107,16 @@ export function AccountReviewPanel({ account, quotes, quoteError }: { account: S
         marketError = codes.filter((code) => !latestQuotes[code]).length ? "部分标的本轮缺少报价，沿用导入价，详见每项来源" : "";
       } else marketError = `本轮行情获取失败，以下可能包含上次报价：${String(quoteResult.reason)}`;
       const charts = chartResults.map((r, i) => ({ code: codes[i], bars: r.status === "fulfilled" ? r.value as import("@/types").Candle[] : [], error: r.status === "rejected" ? String(r.reason) : undefined }));
+      const [toolResults, knowledge] = await Promise.all([
+        Promise.allSettled(charts.map((chart) => tauri.zettarancAnalyze(chart.code, chart.bars))),
+        knowledgePromise,
+      ]);
       if (!aliveRef.current) return;
       const zettarancResults = toolResults.map((result, index) => ({
         code: codes[index],
         ...(result.status === "fulfilled" ? { data: result.value } : { error: String(result.reason) }),
       }));
-      const context = buildAccountReviewContext(account, latestQuotes, charts, { focus, horizon, riskBudget, quoteError: marketError, asOf: new Date().toISOString() }, zettarancResults);
+      const context = buildAccountReviewContext(account, latestQuotes, charts, { focus, horizon, riskBudget, quoteError: marketError, asOf: new Date().toISOString() }, zettarancResults, knowledge);
       const run = await runAgent(agentId, text, sessionId ?? undefined, undefined, context, undefined, undefined, account.id);
       if (!aliveRef.current) return;
       setHistory((previous) => [run, ...previous]); setActiveId(run.id); setInput("");
@@ -153,7 +156,7 @@ export function AccountReviewPanel({ account, quotes, quoteError }: { account: S
   }
 
   return <Card>
-    <CardHeader><CardTitle className="flex items-center gap-2"><Bot className="h-4 w-4" />AI 持仓分析与操作方案</CardTitle><CardDescription>每轮附带当前交易计划（最多 30 条）、最新估值、最近 120 条流水、30 条清仓结果、最多 5 只股票的历史日K及 Zettaranc 只读分析，并参考本地交易知识库；工具失败会明确降级。可选择单只证券深入分析。分析结果可一键生成 Markdown 操作方案文件，保存到分类目录。记录按账户与 Agent 保存。</CardDescription></CardHeader>
+    <CardHeader><CardTitle className="flex items-center gap-2"><Bot className="h-4 w-4" />AI 持仓分析与操作方案</CardTitle><CardDescription>每轮附带当前交易计划（最多 30 条）、最新估值、最近 120 条流水、30 条清仓结果、最多 5 只股票的历史日K及 Zettaranc 本地指标，并直接附带相关知识库页面；工具失败会明确降级。可选择单只证券深入分析。分析结果可一键生成 Markdown 操作方案文件，保存到分类目录。记录按账户与 Agent 保存。</CardDescription></CardHeader>
     <CardContent className="space-y-3">
       {enabledAgents.length ? <>
         <div className="flex flex-wrap gap-2">

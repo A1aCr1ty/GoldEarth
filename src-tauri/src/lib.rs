@@ -88,6 +88,7 @@ pub fn run() {
             commands::ledger::ledger_stock_positions,
             commands::ledger::ledger_stock_transactions,
             commands::zettaranc::zettaranc_analyze,
+            commands::zettaranc::zettaranc_knowledge,
             commands::archify::prepare_archify_generation,
             commands::archify::render_archify,
             commands::archify::export_archify,
