@@ -146,6 +146,7 @@ fn main() {
             "stock_kline",
             "stock_trends",
             "market_rankings",
+            "market_overview",
             "stock_fund_flow",
             "stock_financial_reports",
             "get_watchlist",

@@ -1,4 +1,4 @@
-//! 汽车销量、报价快照与金属行情。每个来源、单位、指标独立保存，缺失值不补零。
+//! 汽车销量、报价快照与大宗商品行情。每个来源、单位、指标独立保存，缺失值不补零。
 use chrono::{Datelike, Local, NaiveDate, Utc};
 use dom_query::Document;
 use once_cell::sync::Lazy;
@@ -102,16 +102,22 @@ fn saved(root: &Path) -> Result<Saved, String> {
 }
 pub fn metals() -> Vec<Subject> {
     [
-        ("AU0", "黄金", "贵金属"),
-        ("AG0", "白银", "贵金属"),
-        ("CU0", "铜", "工业金属"),
-        ("AL0", "铝", "工业金属"),
-        ("LC0", "锂 · 碳酸锂", "能源金属"),
+        ("AU0", "沪金主连", "国内贵金属"),
+        ("AG0", "沪银主连", "国内贵金属"),
+        ("CU0", "沪铜主连", "国内工业金属"),
+        ("AL0", "沪铝主连", "国内工业金属"),
+        ("SN0", "沪锡主连", "国内工业金属"),
+        ("ZN0", "沪锌主连", "国内工业金属"),
+        ("PB0", "沪铅主连", "国内工业金属"),
+        ("NI0", "沪镍主连", "国内工业金属"),
+        ("LC0", "碳酸锂主连", "能源金属"),
         ("APT", "钨 · 仲钨酸铵", "小金属"),
-        ("ZN0", "锌", "工业金属"),
-        ("PB0", "铅", "工业金属"),
-        ("NI0", "镍", "工业金属"),
-        ("SN0", "锡", "工业金属"),
+        ("XAUUSD", "美元/黄金 · 现货", "国外贵金属"),
+        ("GC", "纽约金主连", "国外贵金属"),
+        ("SI", "纽约银主连", "国外贵金属"),
+        ("CAD", "伦敦铜主连", "国外工业金属"),
+        ("HG", "纽约铜主连", "国外工业金属"),
+        ("OIL", "布伦特原油主连", "能源"),
     ]
     .into_iter()
     .map(|(id, name, category)| Subject {
@@ -211,7 +217,17 @@ pub async fn mutate(
                 || o.name.chars().count() > 100
                 || o.basis.trim().is_empty()
                 || o.basis.chars().count() > 200
-                || !["元/辆", "元/克", "元/千克", "元/吨"].contains(&o.unit.as_str())
+                || ![
+                    "元/辆",
+                    "元/克",
+                    "元/千克",
+                    "元/吨",
+                    "美元/盎司",
+                    "美元/磅",
+                    "美元/吨",
+                    "美元/桶",
+                ]
+                .contains(&o.unit.as_str())
                 || (o.domain == "cars" && o.unit != "元/辆")
             {
                 return Err("请核对日期、价格、品种、单位和报价口径".into());
@@ -590,6 +606,72 @@ fn parse_futures(text: &str) -> Result<Value, String> {
     ))
 }
 
+fn daily_values(map: BTreeMap<String, Value>) -> Result<Value, String> {
+    if map.is_empty() {
+        return Err("来源没有有效收盘数据".into());
+    }
+    Ok(Value::Array(
+        map.into_values()
+            .rev()
+            .take(1500)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect(),
+    ))
+}
+
+fn parse_global_futures(text: &str) -> Result<Value, String> {
+    let start = text.find("([").ok_or("来源未返回国外行情数组")? + 1;
+    let end = text.rfind(']').ok_or("国外行情数组不完整")?;
+    let rows: Vec<Value> =
+        serde_json::from_str(&text[start..=end]).map_err(|_| "国外行情格式已改变")?;
+    let mut map = BTreeMap::new();
+    for r in rows {
+        if let (Some(date), Some(value)) = (r["date"].as_str(), number(&r["close"])) {
+            if valid_day(date) && value > 0.0 {
+                map.insert(date.to_string(), json!({"date":date,"value":value}));
+            }
+        }
+    }
+    daily_values(map)
+}
+
+fn parse_spot_gold(text: &str) -> Result<Value, String> {
+    let start = text.find('"').ok_or("来源未返回现货黄金日线")?;
+    let end = text.rfind('"').ok_or("现货黄金日线不完整")?;
+    if end <= start {
+        return Err("现货黄金日线不完整".into());
+    }
+    let mut map = BTreeMap::new();
+    for row in text[start + 1..end].split('|') {
+        let columns: Vec<&str> = row.split(',').collect();
+        if columns.len() < 5 || !valid_day(columns[0]) {
+            continue;
+        }
+        if let Ok(value) = columns[4].parse::<f64>() {
+            if value.is_finite() && value > 0.0 {
+                map.insert(
+                    columns[0].to_string(),
+                    json!({"date":columns[0],"value":value}),
+                );
+            }
+        }
+    }
+    daily_values(map)
+}
+
+fn overseas(symbol: &str) -> Option<(&'static str, &'static str, f64)> {
+    match symbol {
+        "GC" => Some(("COMEX 黄金主连", "美元/盎司", 1.0)),
+        "SI" => Some(("COMEX 白银主连", "美元/盎司", 1.0)),
+        "CAD" => Some(("LME 铜主连", "美元/吨", 1.0)),
+        "HG" => Some(("COMEX 铜主连", "美元/磅", 0.01)),
+        "OIL" => Some(("布伦特原油主连", "美元/桶", 1.0)),
+        _ => None,
+    }
+}
+
 fn range(raw: &str) -> Option<(f64, f64)> {
     let clean = raw.trim();
     let mut iter = clean.split('-');
@@ -813,6 +895,54 @@ pub async fn report(root: &Path, q: Query, force: bool) -> Result<Report, String
         r.subjects = metals();
         if q.subject == "APT" {
             tungsten(root, force, &mut r).await;
+        } else if q.subject == "XAUUSD" {
+            let url = "https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%20_data=/NewForexService.getDayKLine?symbol=fx_sxauusd";
+            let data = fetch(root, &q.subject, url, force, parse_spot_gold).await;
+            r.sources
+                .push(source("新浪外汇 · 美元/黄金日线".into(), url.into(), &data));
+            if let Ok((v, _, _)) = data {
+                for p in v.as_array().into_iter().flatten() {
+                    if let (Some(date), Some(value)) = (p["date"].as_str(), number(&p["value"])) {
+                        add(
+                            &mut r.series,
+                            "spot-XAUUSD".into(),
+                            &q.subject,
+                            "现货黄金日收盘价",
+                            "新浪外汇 · 美元/黄金（XAU/USD） · 日收盘",
+                            "美元/盎司",
+                            "daily",
+                            date,
+                            value,
+                            url,
+                        );
+                    }
+                }
+            }
+            r.notes.push("美元/黄金为现货黄金日线，不是纽约金期货；仅按来源日期展示历史收盘，不与期货或人民币金价混算。".into());
+        } else if let Some((contract, unit, scale)) = overseas(&q.subject) {
+            let url=format!("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_data=/GlobalFuturesService.getGlobalFuturesDailyKLine?symbol={}",q.subject);
+            let data = fetch(root, &q.subject, &url, force, parse_global_futures).await;
+            r.sources
+                .push(source("新浪财经 · 国外期货日线".into(), url.clone(), &data));
+            if let Ok((v, _, _)) = data {
+                for p in v.as_array().into_iter().flatten() {
+                    if let (Some(date), Some(value)) = (p["date"].as_str(), number(&p["value"])) {
+                        add(
+                            &mut r.series,
+                            format!("futures-{}", q.subject),
+                            &q.subject,
+                            "国外期货主连日收盘价",
+                            &format!("新浪财经 · {contract} · 日收盘（未复权）"),
+                            unit,
+                            "daily",
+                            date,
+                            value * scale,
+                            &url,
+                        );
+                    }
+                }
+            }
+            r.notes.push("国外期货主连不等于现货；连续合约换月可能产生跳变。纽约铜来源以美分/磅发布，页面换算为美元/磅；其他品种保持美元/盎司、美元/吨或美元/桶。".into());
         } else {
             let url=format!("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_data=/InnerFuturesNewService.getDailyKLine?symbol={}",q.subject);
             let data = fetch(root, &q.subject, &url, force, parse_futures).await;
@@ -1052,6 +1182,21 @@ mod tests {
         assert!(parse_futures("blocked").is_err());
     }
     #[test]
+    fn overseas_parsers_preserve_dates_and_close_prices() {
+        let v = parse_global_futures("var _data=([{\"date\":\"2025-02-03\",\"close\":\"43.25\"},{\"date\":\"2025-02-30\",\"close\":\"40\"},{\"date\":\"2025-02-04\",\"close\":\"0\"}]);").unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 1);
+        assert_eq!(v[0]["date"], "2025-02-03");
+        assert_eq!(v[0]["value"], 43.25);
+        assert!(parse_global_futures("var _data=(null);").is_err());
+        let v = parse_spot_gold("var _data=(\"2025-06-05,3600,3500,3650,3625,|2025-02-30,1,1,1,1,|2025-06-06,3600,3500,3650,0,\");").unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 1);
+        assert_eq!(v[0]["value"], 3625.0);
+        assert!(parse_spot_gold("var _data=(null);").is_err());
+        assert_eq!(overseas("HG"), Some(("COMEX 铜主连", "美元/磅", 0.01)));
+        assert_eq!(overseas("OIL").unwrap().1, "美元/桶");
+        assert!(overseas("AU0").is_none());
+    }
+    #[test]
     fn quotes_are_ranges_not_midpoints() {
         assert_eq!(price_range("6.48-9.48万"), Some((64800.0, 94800.0)));
         assert!(price_range("暂无").is_none());
@@ -1100,6 +1245,47 @@ mod tests {
         let cars = parse_cars(&text).unwrap();
         assert!(cars["rows"].as_array().unwrap().len() >= 10);
         println!("cars {}", cars["month"]);
+    }
+    #[tokio::test]
+    #[ignore]
+    async fn live_overseas_futures_and_spot_gold() {
+        let root = std::env::temp_dir().join(format!("ge-overseas-{}", uuid::Uuid::new_v4()));
+        for (id, unit) in [
+            ("XAUUSD", "美元/盎司"),
+            ("GC", "美元/盎司"),
+            ("SI", "美元/盎司"),
+            ("CAD", "美元/吨"),
+            ("HG", "美元/磅"),
+            ("OIL", "美元/桶"),
+        ] {
+            let q = Query {
+                domain: "metals".into(),
+                subject: id.into(),
+                month: Local::now().format("%Y-%m").to_string(),
+                segment: "all".into(),
+            };
+            let r = report(&root, q, true).await.unwrap();
+            assert_eq!(
+                r.sources[0].status, "live",
+                "{}: {}",
+                id, r.sources[0].message
+            );
+            let series = r.series.iter().find(|s| s.subject == id).unwrap();
+            assert_eq!(series.unit, unit);
+            assert!(series.points.len() > 100, "{id}");
+            let last = series.points.last().unwrap();
+            assert!(last.value > 0.0);
+            if id == "HG" {
+                assert!(last.value < 100.0, "纽约铜应换算为美元/磅");
+            }
+            println!(
+                "{id}: {} points, {} {} at {}",
+                series.points.len(),
+                last.value,
+                unit,
+                last.date
+            );
+        }
     }
     #[test]
     fn car_fixture_preserves_month_model_sales_and_snapshot_date() {

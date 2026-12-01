@@ -64,6 +64,7 @@ export const tauri = {
   indexRuleBacktest(code: string, bars: import("@/types").Candle[]) { return invoke<import("@/lib/indexRuleLocal").LocalIndexRuleResult>("index_rule_backtest", { code, bars }); },
   stockTrends(code: string) { return invoke<import("@/types").Trend>("stock_trends", { code }); },
   marketRankings(kind: import("@/types").RankKind, limit?: number) { return invoke<import("@/types").RankItem[]>("market_rankings", { kind, limit: limit ?? 20 }); },
+  marketOverview(codes: string[]) { return invoke<import("@/types").MarketOverview>("market_overview", { codes }); },
   stockFundFlow(code: string) { return invoke<import("@/types").FundFlow>("stock_fund_flow", { code }); },
   stockFinancialReports(code: string, force = false) { return invoke<import("@/types").FinancialReports>("stock_financial_reports", { code, force }); },
   getWatchlist() { return invoke<import("@/types").WatchItem[]>("get_watchlist"); },

@@ -253,6 +253,36 @@ export interface RankItem {
   mainNet: number;
 }
 
+export interface SectorQuote {
+  code: string;
+  name: string;
+  price: number;
+  changePct: number;
+  /** 元 */
+  mainNet: number;
+  mainNetPct: number;
+  upCount: number;
+  downCount: number;
+  flatCount: number;
+  leaderCode: StockCode;
+  leaderName: string;
+  leaderChangePct: number;
+}
+
+export interface StockIndustry {
+  code: StockCode;
+  name: string;
+  industry: string;
+}
+
+export interface MarketOverview {
+  fetchedAt: string;
+  indices: Quote[];
+  sectors: SectorQuote[];
+  stockIndustries: StockIndustry[];
+  warnings: string[];
+}
+
 export interface FundTier {
   /** 元 */
   net: number;

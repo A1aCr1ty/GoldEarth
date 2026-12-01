@@ -149,6 +149,7 @@ pub fn run() {
             commands::market::stock_kline,
             commands::market::stock_trends,
             commands::market::market_rankings,
+            commands::market::market_overview,
             commands::market::stock_fund_flow,
             commands::market::stock_financial_reports,
             commands::market::get_watchlist,

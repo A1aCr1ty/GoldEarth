@@ -388,7 +388,7 @@ mod tests {
             "id": "kimi-account-run", "agentId": "kimi-account", "prompt": "review",
             "status": "running", "startedAt": "2026-11-30T00:00:00Z", "stockAccountId": "account-1"
         })).unwrap();
-        assert!(super::should_pipe_prompt(&run, &agent));
+        assert!(super::should_pipe_prompt(&run, &agent, false));
         let prompt = format!("第一行\n{}END!!", "持仓流水\n\"A&B\"".repeat(10_000));
         let mut command = super::build_run_command(&agent, &prompt, None, None, true);
         let args: Vec<_> = command.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -409,6 +409,21 @@ mod tests {
     }
 
     #[test]
+    fn tracker_context_uses_stdin_without_account_or_macro_note() {
+        let agent = Agent {
+            id: "tracker-agent".into(), name: "Kimi".into(), kind: crate::db::models::AgentKind::Kimi,
+            command: "kimi".into(), args: vec!["--output-format".into(), "stream-json".into()],
+            description: None, enabled: true, created_at: String::new(),
+        };
+        let run: AgentRun = serde_json::from_value(serde_json::json!({
+            "id": "tracker-run", "agentId": "tracker-agent", "prompt": "analyze",
+            "status": "running", "startedAt": "2026-12-01T00:00:00Z"
+        })).unwrap();
+        assert!(!super::should_pipe_prompt(&run, &agent, false));
+        assert!(super::should_pipe_prompt(&run, &agent, true));
+    }
+
+    #[test]
     fn macro_summary_with_read_only_globals_keeps_exec_flags_and_uses_stdin() {
         let agent = Agent {
             id: "macro-agent".into(), name: "macro".into(), kind: crate::db::models::AgentKind::Codex,
@@ -419,7 +434,7 @@ mod tests {
             "id": "macro-run", "agentId": "macro-agent", "prompt": "summary",
             "status": "running", "startedAt": "2026-11-19T00:00:00Z", "noteId": "macro:BV1"
         })).unwrap();
-        assert!(super::should_pipe_prompt(&run, &agent));
+        assert!(super::should_pipe_prompt(&run, &agent, false));
         let dir = std::env::temp_dir();
         let command = super::build_run_command(&agent, "long subtitle", None, Some(&dir), true);
         let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
@@ -1133,8 +1148,9 @@ fn build_kimi_stdin_command(
     Some(command)
 }
 
-fn should_pipe_prompt(run_record: &AgentRun, agent: &Agent) -> bool {
-    let long_context = run_record.stock_account_id.is_some()
+fn should_pipe_prompt(run_record: &AgentRun, agent: &Agent, has_context: bool) -> bool {
+    let long_context = has_context
+        || run_record.stock_account_id.is_some()
         || run_record.note_id.as_deref().is_some_and(|id| id.starts_with("macro:"));
     long_context
         && match agent.kind {
@@ -1144,7 +1160,7 @@ fn should_pipe_prompt(run_record: &AgentRun, agent: &Agent) -> bool {
         }
 }
 
-/// 账户复盘和视频字幕包含长文本，通过标准输入接收，避免 Windows 参数长度限制。
+/// 账户复盘、视频字幕和追踪分析等上下文通过标准输入接收，避免 Windows 参数长度限制。
 fn build_run_command(
     agent: &Agent,
     prompt: &str,
@@ -1487,11 +1503,12 @@ pub fn spawn_run<F>(
     let work = if work.is_dir() { Some(work) } else { None };
     // 笔记上下文只在真正 spawn 时拼上去，运行记录里存的始终是用户原话，
     // 这样聊天记录读起来才是「我说了什么」，而不是一大段笔记全文
+    let has_context = context.as_deref().is_some_and(|c| !c.trim().is_empty());
     let effective_prompt = match context.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
         Some(ctx) => format!("{ctx}\n\n{}", run_record.prompt),
         None => run_record.prompt.clone(),
     };
-    let pipe_prompt = should_pipe_prompt(&run_record, &working_agent);
+    let pipe_prompt = should_pipe_prompt(&run_record, &working_agent, has_context);
     let mut command = build_run_command(
         &working_agent,
         &effective_prompt,
@@ -1506,7 +1523,7 @@ pub fn spawn_run<F>(
             Err(e) => {
                 run_record.status = AgentRunStatus::Failed;
                 run_record.error = Some(format!(
-                    "spawn error: {e}（无法启动命令 \"{}\"；请核对可执行文件路径。若是账户复盘的上下文过长，请选择 Codex 类型的 exec Agent。）",
+                    "spawn error: {e}（无法启动命令 \"{}\"；请核对可执行文件路径和 Agent 参数。）",
                     agent.command
                 ));
                 run_record.finished_at = Some(crate::db::now_iso());

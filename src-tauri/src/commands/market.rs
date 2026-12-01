@@ -97,6 +97,12 @@ pub async fn market_rankings(kind: String, limit: Option<usize>) -> Result<Vec<R
     market::rankings(k, limit.unwrap_or(20)).await
 }
 
+/// 市场页聚合快照：主要指数、全行业板块与指定持仓的行业分类
+#[tauri::command]
+pub async fn market_overview(codes: Vec<String>) -> market::types::MarketOverview {
+    market::overview(&codes).await
+}
+
 /// 个股资金流
 #[tauri::command]
 pub async fn stock_fund_flow(code: String) -> Result<market::types::FundFlow, String> {

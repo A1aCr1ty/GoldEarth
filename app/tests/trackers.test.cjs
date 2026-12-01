@@ -14,6 +14,11 @@ test('daily change labels the previous actual observation rather than calendar d
 test('calendar windows and observed drawdown exclude earlier peak', () => { const data = s([p('2024-01', 300), p('2025-01', 100), p('2025-02', 120), p('2025-03', 90)]); const a = trackerStats(data, 6); assert.equal(a.points.length, 3); assert.equal(a.drawdown, -25); assert.equal(a.high, 120); assert.equal(a.low, 90); assert.equal(trackerWindow(data, 1).length, 1); });
 test('single observations provide no invented price history or percentage', () => { const data = { ...s([p('2025-03-10', 64800)], 'daily'), id: 'price-1-low', unit: '元/辆' }; const a = trackerStats(data); assert.equal(a.latestChange, null); assert.equal(a.periodChange, null); assert.equal(a.drawdown, null); assert.ok(trackerInsights(data, 12).some(x => x.includes('配置'))); assert.equal(trackerStats(s([])).last, undefined); });
 test('required metals and Tauri command ACL are complete', () => { for (const id of ['AU0', 'AG0', 'CU0', 'AL0', 'LC0', 'APT']) assert.ok(METALS.some(m => m.id === id)); for (const command of ['tracker_bootstrap', 'tracker_report', 'tracker_mutate']) for (const path of ['src-tauri/build.rs', 'src-tauri/src/lib.rs', 'src-tauri/permissions/app.toml']) assert.ok(fs.readFileSync(require('node:path').join(__dirname, '../..', path), 'utf8').includes(command), `${command} in ${path}`); });
+test('overseas futures, spot gold and Brent are selectable with distinct units', () => {
+  for (const id of ['XAUUSD', 'GC', 'SI', 'CAD', 'HG', 'OIL']) assert.ok(METALS.some(m => m.id === id), id);
+  assert.equal(METALS.find(m => m.id === 'OIL').name, '布伦特原油主连');
+  assert.equal(new Set(METALS.map(m => m.id)).size, METALS.length);
+});
 
 test('12 month chart retains full calendar axis when only one sales point is available', () => {
   const data = s([p('2026-09', 14577)]); const axis = m.exports.trackerAxis(data, 12, '2026-09');

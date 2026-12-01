@@ -14,13 +14,13 @@ pub mod symbol;
 pub mod tencent;
 pub mod types;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 
-use types::{Candle, FundFlow, Period, Quote, RankItem, RankKind, Trend};
+use types::{Candle, FundFlow, MarketOverview, Period, Quote, RankItem, RankKind, SectorQuote, StockIndustry, Trend};
 
 /// 缓存条目：存原始 JSON，接口换结构了也不会把缓存打穿
 static CACHE: Lazy<Mutex<HashMap<String, (Instant, serde_json::Value)>>> =
@@ -303,6 +303,121 @@ pub async fn rankings(kind: RankKind, limit: usize) -> Result<Vec<RankItem>, Str
     Ok(items)
 }
 
+async fn sector_page(page: usize) -> Result<(usize, Vec<SectorQuote>), String> {
+    let url = format!(
+        "https://push2.eastmoney.com/api/qt/clist/get?pn={page}&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3\
+         &fs=m:90+t:2+f:!50&fields=f2,f3,f12,f14,f62,f104,f105,f106,f128,f136,f140,f184"
+    );
+    let value = fetch_json(&url).await?;
+    let total = value
+        .get("data")
+        .and_then(|d| d.get("total"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as usize;
+    Ok((total, eastmoney::parse_sectors(&value)))
+}
+
+pub async fn sector_quotes() -> Result<Vec<SectorQuote>, String> {
+    let key = "sectors:industry:v1";
+    if let Some(value) = cache_get(key, TTL_QUOTE) {
+        if let Ok(items) = serde_json::from_value::<Vec<SectorQuote>>(value) {
+            if !items.is_empty() {
+                return Ok(items);
+            }
+        }
+    }
+    let (total, first) = sector_page(1).await?;
+    let pages = total.div_ceil(100);
+    if pages == 0 || pages > 20 {
+        return Err(format!("行业板块分页数量异常：{total}"));
+    }
+    let mut all = first;
+    for page in 2..=pages {
+        let (_, mut items) = sector_page(page).await?;
+        all.append(&mut items);
+    }
+    let mut seen = HashSet::new();
+    all.retain(|item| seen.insert(item.code.clone()));
+    if all.is_empty() {
+        return Err("没有取到行业板块数据".into());
+    }
+    if let Ok(value) = serde_json::to_value(&all) {
+        cache_put(key, &value);
+    }
+    Ok(all)
+}
+
+pub async fn stock_industries(codes: &[String]) -> Result<Vec<StockIndustry>, String> {
+    let mut seen = HashSet::new();
+    let normalized: Vec<String> = codes
+        .iter()
+        .map(|code| symbol::normalize(code))
+        .filter(|code| {
+            let valid = code.len() == 8
+                && matches!(&code[..2], "sh" | "sz" | "bj")
+                && code[2..].chars().all(|c| c.is_ascii_digit());
+            valid && seen.insert(code.clone())
+        })
+        .collect();
+    if normalized.is_empty() {
+        return Ok(Vec::new());
+    }
+    let key = format!("industries:{}", normalized.join(","));
+    if let Some(value) = cache_get(&key, TTL_KLINE) {
+        if let Ok(items) = serde_json::from_value::<Vec<StockIndustry>>(value) {
+            return Ok(items);
+        }
+    }
+    let mut all = Vec::new();
+    for chunk in normalized.chunks(50) {
+        let secids: Vec<String> = chunk.iter().map(|code| symbol::secid(code)).collect();
+        let url = format!(
+            "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&secids={}&fields=f12,f14,f100",
+            secids.join(",")
+        );
+        let value = fetch_json(&url).await?;
+        all.extend(eastmoney::parse_stock_industries(&value));
+    }
+    if let Ok(value) = serde_json::to_value(&all) {
+        cache_put(&key, &value);
+    }
+    Ok(all)
+}
+
+pub async fn overview(codes: &[String]) -> MarketOverview {
+    let index_codes: Vec<String> = INDEX_CODES.iter().map(|code| code.to_string()).collect();
+    let indices_future = async {
+        let mut items = quotes(&index_codes).await?;
+        enrich_names(&mut items).await;
+        Ok::<Vec<Quote>, String>(items)
+    };
+    let (indices, sectors, industries) = tokio::join!(
+        indices_future,
+        sector_quotes(),
+        stock_industries(codes)
+    );
+    let mut warnings = Vec::new();
+    let indices = indices.unwrap_or_else(|error| {
+        warnings.push(format!("主要指数获取失败：{error}"));
+        Vec::new()
+    });
+    let sectors = sectors.unwrap_or_else(|error| {
+        warnings.push(format!("行业板块获取失败：{error}"));
+        Vec::new()
+    });
+    let stock_industries = industries.unwrap_or_else(|error| {
+        warnings.push(format!("持仓行业匹配失败：{error}"));
+        Vec::new()
+    });
+    MarketOverview {
+        fetched_at: chrono::Local::now().to_rfc3339(),
+        indices,
+        sectors,
+        stock_industries,
+        warnings,
+    }
+}
+
 /// 个股资金流
 pub async fn fund_flow(code: &str) -> Result<FundFlow, String> {
     let normalized = symbol::normalize(code);
@@ -358,6 +473,21 @@ mod tests {
     async fn period_and_code_helpers_line_up() {
         assert_eq!(symbol::secid("sh600519"), "1.600519");
         assert_eq!(Period::Day.klt(), "101");
+    }
+
+    /// 验证行业分页与持仓行业匹配；公开接口当前单页最多返回 100 条。
+    #[tokio::test]
+    #[ignore = "需要联网"]
+    async fn live_fetch_market_overview() {
+        let snapshot = overview(&["sh600519".into(), "sz000001".into()]).await;
+        println!("指数 {} 个，行业 {} 个，持仓行业 {:?}", snapshot.indices.len(), snapshot.sectors.len(), snapshot.stock_industries);
+        assert!(snapshot.sectors.len() > 100, "必须取回后续分页，而非只有涨幅前 100");
+        assert_eq!(snapshot.stock_industries.len(), 2);
+        for stock in &snapshot.stock_industries {
+            assert!(snapshot.sectors.iter().any(|sector| sector.name == stock.industry), "持仓行业 {} 必须能匹配板块", stock.industry);
+        }
+        assert!(snapshot.indices.iter().any(|quote| quote.code == "sh000001"));
+        assert!(snapshot.warnings.is_empty(), "{:?}", snapshot.warnings);
     }
 
     /// 打真实公开接口的端到端验证。

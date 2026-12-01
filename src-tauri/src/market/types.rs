@@ -183,6 +183,46 @@ pub struct RankItem {
     pub main_net: f64,
 }
 
+/// 东方财富行业板块实时快照
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SectorQuote {
+    pub code: String,
+    pub name: String,
+    pub price: f64,
+    pub change_pct: f64,
+    /// 主力净流入（元）
+    pub main_net: f64,
+    /// 主力净流入占比 %
+    pub main_net_pct: f64,
+    pub up_count: u32,
+    pub down_count: u32,
+    pub flat_count: u32,
+    pub leader_code: String,
+    pub leader_name: String,
+    pub leader_change_pct: f64,
+}
+
+/// 个股所属行业，名称与行业板块的 f14 对应
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockIndustry {
+    pub code: String,
+    pub name: String,
+    pub industry: String,
+}
+
+/// 账户市场页需要的一次性行情快照
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketOverview {
+    pub fetched_at: String,
+    pub indices: Vec<Quote>,
+    pub sectors: Vec<SectorQuote>,
+    pub stock_industries: Vec<StockIndustry>,
+    pub warnings: Vec<String>,
+}
+
 /// 资金流分档明细
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -20,7 +20,7 @@
 use serde_json::Value;
 
 use super::symbol;
-use super::types::{Candle, FundFlow, FundTier, RankItem, Trend, TrendPoint};
+use super::types::{Candle, FundFlow, FundTier, RankItem, SectorQuote, StockIndustry, Trend, TrendPoint};
 
 /// 东财的市值/成交额字段是「元」，展示习惯是「亿元」
 const YI: f64 = 100_000_000.0;
@@ -156,6 +156,64 @@ pub fn parse_ranks(json: &Value) -> Vec<RankItem> {
         .collect()
 }
 
+pub fn parse_sectors(json: &Value) -> Vec<SectorQuote> {
+    let Some(list) = json
+        .get("data")
+        .and_then(|d| d.get("diff"))
+        .and_then(|d| d.as_array())
+    else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|d| {
+            let code = d.get("f12").and_then(|v| v.as_str())?.to_string();
+            let name = d.get("f14").and_then(|v| v.as_str())?.to_string();
+            if code.is_empty() || name.is_empty() {
+                return None;
+            }
+            let leader_symbol = d.get("f140").and_then(|v| v.as_str()).unwrap_or("");
+            Some(SectorQuote {
+                code,
+                name,
+                price: f(d, "f2"),
+                change_pct: f(d, "f3"),
+                main_net: f(d, "f62"),
+                main_net_pct: f(d, "f184"),
+                up_count: f(d, "f104") as u32,
+                down_count: f(d, "f105") as u32,
+                flat_count: f(d, "f106") as u32,
+                leader_code: if leader_symbol.is_empty() { String::new() } else { symbol::normalize(leader_symbol) },
+                leader_name: d.get("f128").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                leader_change_pct: f(d, "f136"),
+            })
+        })
+        .collect()
+}
+
+pub fn parse_stock_industries(json: &Value) -> Vec<StockIndustry> {
+    let Some(list) = json
+        .get("data")
+        .and_then(|d| d.get("diff"))
+        .and_then(|d| d.as_array())
+    else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|d| {
+            let raw = d.get("f12").and_then(|v| v.as_str())?;
+            let industry = d.get("f100").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if raw.is_empty() || matches!(industry, "" | "-" | "—") {
+                return None;
+            }
+            Some(StockIndustry {
+                code: symbol::normalize(raw),
+                name: d.get("f14").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                industry: industry.to_string(),
+            })
+        })
+        .collect()
+}
+
 /// 解析资金流
 pub fn parse_fund_flow(json: &Value) -> Vec<FundFlow> {
     let Some(list) = json
@@ -273,6 +331,37 @@ mod tests {
         assert_eq!(r[0].main_net, 9562097.0);
         // 市值从元换算成亿
         assert!((r[0].total_mv - 11.7566).abs() < 0.001);
+    }
+
+    #[test]
+    fn parses_sector_breadth_flow_and_leader() {
+        let j = json!({"data":{"diff":[{
+            "f12":"BK1277","f14":"白酒Ⅱ","f2":4263.57,"f3":1.1,
+            "f62":-65730592,"f184":-0.84,"f104":15,"f105":4,"f106":1,
+            "f128":"皇台酒业","f140":"000995","f136":6.93
+        }]}});
+        let sectors = parse_sectors(&j);
+        assert_eq!(sectors.len(), 1);
+        assert_eq!(sectors[0].code, "BK1277");
+        assert_eq!(sectors[0].name, "白酒Ⅱ");
+        assert_eq!(sectors[0].main_net, -65_730_592.0);
+        assert_eq!(sectors[0].up_count, 15);
+        assert_eq!(sectors[0].down_count, 4);
+        assert_eq!(sectors[0].flat_count, 1);
+        assert_eq!(sectors[0].leader_code, "sz000995");
+        assert_eq!(sectors[0].leader_change_pct, 6.93);
+    }
+
+    #[test]
+    fn parses_stock_industry_and_drops_missing_classification() {
+        let j = json!({"data":{"diff":[
+            {"f12":"600519","f14":"贵州茅台","f100":"白酒Ⅱ"},
+            {"f12":"000001","f14":"平安银行","f100":"-"}
+        ]}});
+        let stocks = parse_stock_industries(&j);
+        assert_eq!(stocks.len(), 1);
+        assert_eq!(stocks[0].code, "sh600519");
+        assert_eq!(stocks[0].industry, "白酒Ⅱ");
     }
 
     #[test]
