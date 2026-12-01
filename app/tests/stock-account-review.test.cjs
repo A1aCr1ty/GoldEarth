@@ -88,3 +88,78 @@ test('Zettaranc results and failures join review context with read-only knowledg
   assert.match(text, /知识库只读/);
   assert.match(text, /不得把缺失指标当成 0 或 false/);
 });
+
+
+test('new account review session clears the view and does not resume the previous session', async () => {
+  let cursor = 0, effects = [], tree;
+  const hooks = [], runCalls = [];
+  const previousRun = { id: 'old-run', agentId: 'agent-1', prompt: '旧分析', output: '旧回答', status: 'succeeded', startedAt: '2026-10-01T00:00:00Z', sessionId: 'old-session', stockAccountId: 'account-1' };
+  const agentState = {
+    agents: [{ id: 'agent-1', name: '分析助手', enabled: true }], runs: [], stream: {},
+    refresh: async () => {}, initStream: async () => {}, cancel: async () => {},
+    run: async (...args) => { runCalls.push(args); return { ...previousRun, id: 'new-run', prompt: args[1], status: 'pending', output: '', sessionId: args[2] }; },
+  };
+  const tauri = {
+    listStockAccountRuns: async () => [previousRun], getStockAccountAgentSession: async () => 'old-session',
+    zettarancKnowledge: async () => ({ data: { documents: [] } }), stockQuotes: async () => [],
+  };
+  const react = {
+    useState(initial) { const i = cursor++; if (!(i in hooks)) hooks[i] = initial; return [hooks[i], value => { hooks[i] = typeof value === 'function' ? value(hooks[i]) : value; }]; },
+    useRef(initial) { const i = cursor++; if (!(i in hooks)) hooks[i] = { current: initial }; return hooks[i]; },
+    useEffect(fn, deps) { const i = cursor++; if (!hooks[i] || deps.some((value, j) => value !== hooks[i][j])) { hooks[i] = deps; effects.push(fn); } },
+    useMemo(fn, deps) { const i = cursor++; if (!hooks[i] || deps.some((value, j) => value !== hooks[i].deps[j])) hooks[i] = { deps, value: fn() }; return hooks[i].value; },
+  };
+  const jsx = (type, props) => ({ type, props: props || {} });
+  const module = { exports: {} };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(require.resolve('../src/components/stock/AccountReviewPanel.tsx'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText, {
+    module, exports: module.exports,
+    require(name) {
+      if (name === 'react') return react;
+      if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
+      if (name === '@/components/ui/button') return { Button: 'Button' };
+      if (name === '@/components/ui/card') return { Card: 'Card', CardContent: 'CardContent', CardDescription: 'CardDescription', CardHeader: 'CardHeader', CardTitle: 'CardTitle' };
+      if (name === '@/components/ui/dialog') return { Dialog: 'Dialog', DialogContent: 'DialogContent', DialogDescription: 'DialogDescription', DialogFooter: 'DialogFooter', DialogHeader: 'DialogHeader', DialogTitle: 'DialogTitle' };
+      if (name === '@/components/ui/input') return { Input: 'Input' };
+      if (name === '@/components/ui/textarea') return { Textarea: 'Textarea' };
+      if (name === '@/components/markdown/MarkdownView') return { MarkdownView: 'MarkdownView' };
+      if (name === '@/store/agents') return { useAgents: selector => selector(agentState) };
+      if (name === '@/lib/tauri') return { tauri };
+      if (name === '@/lib/stockAccountMarket') return { accountQuoteCode: code => code };
+      if (name === '@/lib/stockAccountReview') return { ACCOUNT_REVIEW_PROMPTS: [], buildAccountReviewContext: () => 'context', reviewSymbols: () => [] };
+      if (name === '@/lib/stockPlanDocument') return { buildPlanDocumentMarkdown: () => '', planDocumentTitle: () => '' };
+      if (name === '@/lib/ledgerAutoSync') return { loadAutoSyncConfig: () => ({ planAgentId: 'agent-1', planHorizon: '', planRiskBudget: '', generatePlan: false }), saveAutoSyncConfig: () => {} };
+      if (name === 'lucide-react') return new Proxy({}, { get: (_, key) => key });
+      return {};
+    },
+  });
+  const props = { account: { id: 'account-1', name: '账户', positions: [], transactions: [] }, quotes: {}, quoteError: '' };
+  function render() { cursor = 0; effects = []; tree = module.exports.AccountReviewPanel(props); effects.forEach(fn => fn()); }
+  function find(predicate, node = tree) {
+    if (!node || typeof node !== 'object') return;
+    if (predicate(node)) return node;
+    for (const child of [node.props?.children].flat(Infinity)) { if (child == null) continue; const found = find(predicate, child); if (found) return found; }
+  }
+  function hasText(text, node = tree) {
+    if (typeof node === 'string') return node.includes(text);
+    if (!node || typeof node !== 'object') return false;
+    return [node.props?.children].flat(Infinity).some(child => child != null && hasText(text, child));
+  }
+  function button(label) { return find(node => node.type === 'Button' && hasText(label, node)); }
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  render();
+  await flush();
+  render();
+  assert.ok(hasText('旧分析'));
+  button('新会话').props.onClick();
+  render();
+  assert.equal(hasText('旧分析'), false);
+  assert.ok(hasText('新会话已开始'));
+  find(node => node.type === 'Textarea').props.onChange({ target: { value: '新的分析' } });
+  render();
+  button('发送').props.onClick();
+  await flush();
+  assert.equal(runCalls.length, 1);
+  assert.equal(runCalls[0][2], undefined);
+});

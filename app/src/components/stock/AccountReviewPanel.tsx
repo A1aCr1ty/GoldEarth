@@ -28,6 +28,7 @@ export function AccountReviewPanel({ account, quotes, quoteError }: { account: S
   const [agentId, setAgentId] = useState(initialPlanConfig.planAgentId);
   const [history, setHistory] = useState<AgentRun[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [newSessionReady, setNewSessionReady] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -64,7 +65,7 @@ export function AccountReviewPanel({ account, quotes, quoteError }: { account: S
   }, [autoPlan, agentId, horizon, riskBudget]);
   useEffect(() => {
     let alive = true;
-    setHistory([]); setSessionId(null); setActiveId(null); setError("");
+    setHistory([]); setSessionId(null); setNewSessionReady(false); setActiveId(null); setError("");
     if (!agentId) return;
     setLoadingHistory(true);
     void Promise.all([tauri.listStockAccountRuns(account.id, agentId), tauri.getStockAccountAgentSession(account.id, agentId)])
@@ -119,9 +120,16 @@ export function AccountReviewPanel({ account, quotes, quoteError }: { account: S
       const context = buildAccountReviewContext(account, latestQuotes, charts, { focus, horizon, riskBudget, quoteError: marketError, asOf: new Date().toISOString() }, zettarancResults, knowledge);
       const run = await runAgent(agentId, text, sessionId ?? undefined, undefined, context, undefined, undefined, account.id);
       if (!aliveRef.current) return;
-      setHistory((previous) => [run, ...previous]); setActiveId(run.id); setInput("");
+      setHistory((previous) => [run, ...previous]); setNewSessionReady(false); setActiveId(run.id); setInput("");
     } catch (e) { if (aliveRef.current) setError(`复盘启动失败：${e}`); }
     finally { sendLock.current = false; if (aliveRef.current) setPreparing(false); }
+  }
+
+  function handleNewSession() {
+    setSessionId(null);
+    setHistory([]);
+    setNewSessionReady(true);
+    setError("");
   }
 
   function openExport(run: AgentRun) {
@@ -164,7 +172,7 @@ export function AccountReviewPanel({ account, quotes, quoteError }: { account: S
           <select aria-label="复盘范围" className={selectClass} value={focus} disabled={busy} onChange={(e) => setFocus(e.target.value)}><option value="all">全部账户持仓与交易</option>{securityOptions.map(([code, name]) => <option key={code} value={code}>{name} · {code}</option>)}</select>
           <select aria-label="计划持有周期" className={selectClass} value={horizon} disabled={busy} onChange={(e) => setHorizon(e.target.value)}><option value="">持有周期：未设置</option>{["短线（数日）", "波段（数周）", "中长期（数月及以上）"].map((v) => <option key={v}>{v}</option>)}</select>
           <select aria-label="风险预算" className={selectClass} value={riskBudget} disabled={busy} onChange={(e) => setRiskBudget(e.target.value)}><option value="">风险预算：未设置</option>{["保守，优先控制回撤", "均衡，接受中等波动", "积极，接受较高波动"].map((v) => <option key={v}>{v}</option>)}</select>
-          <Button size="sm" variant="ghost" disabled={busy || loadingHistory} onClick={() => setSessionId(null)}><MessageSquarePlus className="h-3.5 w-3.5" />新会话</Button>
+          <Button size="sm" variant="ghost" disabled={busy || loadingHistory} onClick={handleNewSession}><MessageSquarePlus className="h-3.5 w-3.5" />新会话</Button>
         </div>
         <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-md border bg-muted/20 p-3 text-xs leading-5">
           <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={autoPlan} onChange={(e) => {
@@ -175,7 +183,7 @@ export function AccountReviewPanel({ account, quotes, quoteError }: { account: S
           <span><span className="font-medium text-foreground">每日同步后自动生成本日操作方案</span><span className="mt-0.5 block text-muted-foreground">需同时开启“每个交易日自动同步一次”。使用当前 Agent、持有周期与风险预算，为当天同步成功的已关联账户各保存一份 Markdown 文件到未分类笔记；每日最多一次，只生成建议，不执行交易。</span></span>
         </label>
         <div className="max-h-[480px] space-y-4 overflow-y-auto rounded-md border p-3">
-          {loadingHistory ? <p className="text-xs text-muted-foreground">正在读取复盘记录…</p> : !history.length && <p className="text-sm text-muted-foreground">选择下方快捷分析，或输入你想分析的持仓与操作。还未导入交易流水时，可先重新导入账本文件。</p>}
+          {loadingHistory ? <p className="text-xs text-muted-foreground">正在读取复盘记录…</p> : newSessionReady && !history.length ? <p role="status" className="text-sm text-muted-foreground">新会话已开始，下一次分析不会接续之前的对话；历史记录仍保留。</p> : !history.length && <p className="text-sm text-muted-foreground">选择下方快捷分析，或输入你想分析的持仓与操作。还未导入交易流水时，可先重新导入账本文件。</p>}
           {[...history].reverse().map((run) => <div key={run.id} className="space-y-2"><div className="rounded-md bg-primary/5 p-2 text-sm"><div className="mb-1 text-xs text-muted-foreground">{new Date(run.startedAt).toLocaleString("zh-CN")}</div>{run.prompt}</div>{run.output && run.status !== "running" ? <MarkdownView source={run.output} /> : null}{run.error && <p className="text-sm text-destructive">{run.error}</p>}{run.status === "cancelled" && <p className="text-xs text-muted-foreground">已停止</p>}
             {run.output && run.status === "succeeded" && <div className="flex flex-wrap items-center gap-2 border-t pt-2">
               <Button size="sm" variant="outline" onClick={() => openExport(run)}><FileDown className="h-3.5 w-3.5" />生成操作方案文件</Button>
