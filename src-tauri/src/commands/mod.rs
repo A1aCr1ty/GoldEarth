@@ -19,6 +19,7 @@ pub mod nba;
 pub mod nba_feed;
 pub mod prices;
 pub mod reader;
+pub mod research_reports;
 pub mod robotics;
 pub mod trackers;
 pub mod trending;

@@ -27,13 +27,26 @@ fn main() {
     println!("cargo:rerun-if-changed=permissions/app.toml");
     let source = std::fs::read_to_string("src/lib.rs").expect("读取命令注册表失败");
     let permissions = std::fs::read_to_string("permissions/app.toml").expect("读取权限清单失败");
-    let registered = source.split("generate_handler![").nth(1)
-        .and_then(|s| s.split("])").next()).expect("找不到命令注册表");
-    for entry in registered.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+    let registered = source
+        .split("generate_handler![")
+        .nth(1)
+        .and_then(|s| s.split("])").next())
+        .expect("找不到命令注册表");
+    for entry in registered
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let name = entry.rsplit("::").next().unwrap();
         let quoted = format!("\"{name}\"");
-        assert!(include_str!("build.rs").contains(&quoted), "命令 {name} 缺少构建清单声明");
-        assert!(permissions.contains(&quoted), "命令 {name} 缺少主窗口权限声明");
+        assert!(
+            include_str!("build.rs").contains(&quoted),
+            "命令 {name} 缺少构建清单声明"
+        );
+        assert!(
+            permissions.contains(&quoted),
+            "命令 {name} 缺少主窗口权限声明"
+        );
     }
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
@@ -45,13 +58,14 @@ fn main() {
             "macro_finance_configure",
             "macro_finance_sync",
             "macro_finance_summarize",
-  "music_search",
+            "music_search",
             "music_download",
             "music_catalog_search",
             "music_archive_download",
             "robot_feed",
             "robot_collection",
             "robot_sources",
+            "research_report_feed",
             "nba_scoreboard",
             "nba_summary",
             "nba_feed",
@@ -84,7 +98,9 @@ fn main() {
             "ledger_stock_positions",
             "ledger_stock_transactions",
             "zettaranc_analyze",
+            "zettaranc_screen",
             "zettaranc_knowledge",
+            "zettaranc_selection_knowledge",
             "prepare_archify_generation",
             "render_archify",
             "export_archify",
@@ -147,6 +163,7 @@ fn main() {
             "stock_trends",
             "market_rankings",
             "market_overview",
+            "sector_stock_candidates",
             "stock_fund_flow",
             "stock_financial_reports",
             "get_watchlist",

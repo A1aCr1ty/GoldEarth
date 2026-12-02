@@ -74,6 +74,7 @@ export const NAV_TREE: SidebarGroup[] = [
         label: "金融",
         children: [
           { to: "/macro-finance", label: "宏观金融分析", icon: "trending", hint: "有猫译视频定时同步、宏观议题与 AI 总结" },
+          { to: "/research-reports", label: "投资研报", icon: "book", hint: "每日汇总国内券商与海外投行公开研究" },
           { to: "/stocks", label: "股票", icon: "trending", hint: "指数、个股与 Agent 分析" },
           { to: "/stock-accounts", label: "股票账户", icon: "account", hint: "按账户查看持仓与盈亏" },
         ],

@@ -1,3 +1,4 @@
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
@@ -238,6 +239,109 @@ pub async fn zettaranc_analyze(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenStockInput {
+    pub code: String,
+    pub name: String,
+    pub bars: Vec<crate::market::types::Candle>,
+}
+
+#[tauri::command]
+pub async fn zettaranc_screen(
+    stocks: Vec<ScreenStockInput>,
+    strategy: String,
+) -> Result<Value, String> {
+    if !matches!(
+        strategy.as_str(),
+        "b1" | "b2_breakout" | "b3_consensus" | "perfect"
+    ) {
+        return Err("不支持的 Zettaranc 选股策略".into());
+    }
+    if stocks.is_empty() || stocks.len() > 60 {
+        return Err("每轮板块选股需要 1 至 60 只成分股".into());
+    }
+    let _guard = ZETTARANC_RUN.lock().await;
+    let root = install_root()?;
+    if !root.is_dir() {
+        return Err("未找到 Zettaranc 安装目录".into());
+    }
+    let knowledge = knowledge_root()?;
+    let initialized = run_command(
+        zt_command(&root, &knowledge).arg("sync").arg("init"),
+        30,
+        "Zettaranc 初始化超时",
+    )
+    .await?;
+    ensure_success(&initialized, "Zettaranc 初始化")?;
+    let mut inputs = Vec::new();
+    for stock in stocks {
+        let ts_code = zettaranc_ts_code(&stock.code)?;
+        if stock.bars.len() < 120 {
+            return Err(format!("{ts_code} 的日K不足 120 根"));
+        }
+        inputs.push(json!({"code": ts_code, "name": stock.name, "bars": stock.bars}));
+    }
+    let payload = serde_json::to_vec(&json!({"criteria": strategy, "stocks": inputs}))
+        .map_err(|error| error.to_string())?;
+    let mut command = Command::new(python_executable(&root));
+    command
+        .arg("-c")
+        .arg(include_str!(
+            "../../resources/zettaranc/screen_candidates.py"
+        ))
+        .current_dir(&root)
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("ZETTARANC_KB_PATH", &knowledge)
+        .env("DB_PATH", root.join("data").join("stock_data.db"))
+        .env("DATA_MODE", "websearch")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("无法启动 Zettaranc 板块选股：{error}"))?;
+    child
+        .stdin
+        .take()
+        .ok_or("无法打开 Zettaranc 板块选股输入")?
+        .write_all(&payload)
+        .await
+        .map_err(|error| format!("写入 Zettaranc 板块选股数据失败：{error}"))?;
+    let output = tokio::time::timeout(Duration::from_secs(300), child.wait_with_output())
+        .await
+        .map_err(|_| "Zettaranc 板块选股超过 5 分钟，已停止".to_string())?
+        .map_err(|error| format!("Zettaranc 板块选股失败：{error}"))?;
+    ensure_success(&output, "Zettaranc 板块选股")?;
+    serde_json::from_slice(&output.stdout).map_err(|error| {
+        format!(
+            "Zettaranc 板块选股返回了无效 JSON：{error}；{}",
+            output_tail(&output.stdout)
+        )
+    })
+}
+
+fn selection_knowledge_paths() -> Vec<&'static str> {
+    vec![
+        "wiki/zettaranc/concepts/01-体系总览/交易闭环.md",
+        "wiki/zettaranc/concepts/02-底层工具/N型结构.md",
+        "wiki/zettaranc/concepts/02-底层工具/有序与无序.md",
+        "wiki/zettaranc/concepts/02-底层工具/白线黄线系统.md",
+        "wiki/zettaranc/concepts/03-买卖信号/B1建仓波.md",
+        "wiki/zettaranc/concepts/03-买卖信号/B1完美图.md",
+        "wiki/zettaranc/concepts/03-买卖信号/B2突破.md",
+        "wiki/zettaranc/concepts/03-买卖信号/B3买点.md",
+        "wiki/zettaranc/concepts/03-买卖信号/S1信号.md",
+        "wiki/zettaranc/concepts/04-战法策略/量比战法.md",
+        "wiki/zettaranc/concepts/05-资金仓位/开超市策略.md",
+        "wiki/zettaranc/concepts/07-心法哲学/择时大于选股.md",
+        "wiki/zettaranc/concepts/07-心法哲学/防守哲学.md",
+    ]
+}
+
 fn knowledge_paths(horizon: &str) -> Vec<&'static str> {
     let mut paths = vec![
         "wiki/zettaranc/concepts/01-体系总览/交易闭环.md",
@@ -255,12 +359,12 @@ fn knowledge_paths(horizon: &str) -> Vec<&'static str> {
     paths
 }
 
-fn read_knowledge(root: &Path, horizon: &str) -> Result<Value, String> {
+fn read_knowledge_pages(root: &Path, paths: &[&str]) -> Result<Value, String> {
     if !root.is_dir() {
         return Err(format!("未找到 Zettaranc 知识库：{}", root.display()));
     }
     let mut documents = Vec::new();
-    for relative in knowledge_paths(horizon) {
+    for relative in paths {
         let content = std::fs::read_to_string(root.join(relative))
             .map_err(|error| format!("读取知识库页面 {relative} 失败：{error}"))?;
         if content.len() > 100_000 {
@@ -271,9 +375,18 @@ fn read_knowledge(root: &Path, horizon: &str) -> Result<Value, String> {
     Ok(json!({"source": "zettaranc-knowledge", "documents": documents}))
 }
 
+fn read_knowledge(root: &Path, horizon: &str) -> Result<Value, String> {
+    read_knowledge_pages(root, &knowledge_paths(horizon))
+}
+
 #[tauri::command]
 pub fn zettaranc_knowledge(horizon: Option<String>) -> Result<Value, String> {
     read_knowledge(&knowledge_root()?, horizon.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+pub fn zettaranc_selection_knowledge() -> Result<Value, String> {
+    read_knowledge_pages(&knowledge_root()?, &selection_knowledge_paths())
 }
 
 #[cfg(test)]
@@ -319,6 +432,90 @@ mod tests {
         assert!(short
             .iter()
             .all(|path| path.contains("底仓与动态仓") || !path.contains("新曼城阵容")));
+    }
+
+    #[test]
+    fn selection_knowledge_covers_signals_execution_and_risk() {
+        let paths = selection_knowledge_paths();
+        for expected in [
+            "B1建仓波",
+            "B2突破",
+            "B3买点",
+            "N型结构",
+            "量比战法",
+            "开超市策略",
+            "择时大于选股",
+            "S1信号",
+        ] {
+            assert!(
+                paths.iter().any(|path| path.contains(expected)),
+                "缺少 {expected}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "需要联网和本机 Zettaranc 安装"]
+    async fn live_sector_selection_pipeline() {
+        let pool = crate::market::sector_stock_pool("半导体", 10).await.expect("真实板块成分");
+        let mut inputs = Vec::new();
+        let mut first = None;
+        for stock in pool.stocks.into_iter() {
+            if inputs.len() == 2 {
+                break;
+            }
+            let Ok(bars) = crate::market::kline(&stock.code, crate::market::types::Period::Day, 500).await else {
+                continue;
+            };
+            if bars.len() < 120 {
+                continue;
+            }
+            if first.is_none() {
+                first = Some((stock.code.clone(), bars.clone()));
+            }
+            inputs.push(ScreenStockInput { code: stock.code, name: stock.name, bars });
+        }
+        assert_eq!(inputs.len(), 2, "没有两只日K充足的真实成分股");
+        let screened = zettaranc_screen(inputs, "b1".into()).await.expect("真实板块筛选");
+        assert_eq!(screened["scanned"], 2);
+        assert_eq!(screened["results"].as_array().unwrap().len(), 2);
+        let (code, bars) = first.unwrap();
+        let analyzed = zettaranc_analyze(code, bars).await.expect("真实候选深度分析");
+        assert!(analyzed["analysis"]["price"].as_f64().unwrap() > 0.0);
+    }
+
+    #[tokio::test]
+    #[ignore = "需要本机 Zettaranc 安装"]
+    async fn local_sector_screen_and_deep_analysis_use_the_same_bars() {
+        let start = chrono::NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+        let bars: Vec<crate::market::types::Candle> = (0..160).map(|index| {
+            let close = 10.0 + index as f64 * 0.01 + (index % 20) as f64 * 0.03;
+            crate::market::types::Candle {
+                date: (start + chrono::Duration::days(index)).format("%Y-%m-%d").to_string(),
+                open: close - 0.02,
+                close,
+                high: close + 0.1,
+                low: close - 0.1,
+                volume: 10_000.0 + (index % 17) as f64 * 500.0,
+                amount: close * 10_000.0,
+                amplitude: 2.0,
+                change_pct: 0.5,
+                change: 0.05,
+                turnover: 1.0,
+            }
+        }).collect();
+        let inputs = vec![
+            ScreenStockInput { code: "sh600000".into(), name: "测试一".into(), bars: bars.clone() },
+            ScreenStockInput { code: "sz000001".into(), name: "测试二".into(), bars: bars.clone() },
+        ];
+        let screened = zettaranc_screen(inputs, "b1".into()).await.expect("本机板块筛选");
+        assert_eq!(screened["scanned"], 2);
+        assert_eq!(screened["results"].as_array().unwrap().len(), 2);
+        assert_eq!(screened["criteria"], "b1");
+        let analyzed = zettaranc_analyze("sh600000".into(), bars).await.expect("本机深度分析");
+        assert!(analyzed["analysis"]["price"].as_f64().unwrap() > 0.0);
+        let knowledge = zettaranc_selection_knowledge().expect("选股知识库");
+        assert_eq!(knowledge["documents"].as_array().unwrap().len(), selection_knowledge_paths().len());
     }
 
     #[test]

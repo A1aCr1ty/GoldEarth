@@ -275,6 +275,40 @@ export interface StockIndustry {
   industry: string;
 }
 
+export interface SectorStockPool {
+  query: string;
+  sector: SectorQuote;
+  sectorKind: "industry" | "concept";
+  fetchedAt: string;
+  total: number;
+  stocks: RankItem[];
+}
+
+export interface ZettarancScreenItem {
+  tsCode: string;
+  name: string;
+  matched: boolean;
+  score: number;
+  b1Score: number;
+  trendScore: number;
+  volumeScore: number;
+  riskScore: number;
+  rating: string;
+  reasons: string[];
+  warnings: string[];
+  dataDate: string;
+  barsCount: number;
+}
+
+export interface ZettarancScreenResult {
+  engine: string;
+  criteria: string;
+  scanned: number;
+  matched: number;
+  results: ZettarancScreenItem[];
+  failures: { tsCode: string; name: string; error: string }[];
+}
+
 export interface MarketOverview {
   fetchedAt: string;
   indices: Quote[];

@@ -103,6 +103,14 @@ pub async fn market_overview(codes: Vec<String>) -> market::types::MarketOvervie
     market::overview(&codes).await
 }
 
+#[tauri::command]
+pub async fn sector_stock_candidates(
+    query: String,
+    limit: Option<usize>,
+) -> Result<market::types::SectorStockPool, String> {
+    market::sector_stock_pool(&query, limit.unwrap_or(30)).await
+}
+
 /// 个股资金流
 #[tauri::command]
 pub async fn stock_fund_flow(code: String) -> Result<market::types::FundFlow, String> {

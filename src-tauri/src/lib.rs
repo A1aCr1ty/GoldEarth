@@ -6,8 +6,8 @@ mod housing;
 mod market;
 mod public_prices;
 mod trackers;
-mod trending;
 mod travel;
+mod trending;
 mod weather;
 mod xianyu_webview;
 
@@ -38,6 +38,7 @@ pub fn run() {
             };
             app.manage(state);
             commands::macro_finance::start_scheduler(app.handle().clone());
+            commands::research_reports::start_scheduler(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -56,6 +57,7 @@ pub fn run() {
             commands::robotics::robot_feed,
             commands::robotics::robot_collection,
             commands::robotics::robot_sources,
+            commands::research_reports::research_report_feed,
             commands::nba::nba_scoreboard,
             commands::nba::nba_summary,
             commands::nba_feed::nba_feed,
@@ -88,7 +90,9 @@ pub fn run() {
             commands::ledger::ledger_stock_positions,
             commands::ledger::ledger_stock_transactions,
             commands::zettaranc::zettaranc_analyze,
+            commands::zettaranc::zettaranc_screen,
             commands::zettaranc::zettaranc_knowledge,
+            commands::zettaranc::zettaranc_selection_knowledge,
             commands::archify::prepare_archify_generation,
             commands::archify::render_archify,
             commands::archify::export_archify,
@@ -150,6 +154,7 @@ pub fn run() {
             commands::market::stock_trends,
             commands::market::market_rankings,
             commands::market::market_overview,
+            commands::market::sector_stock_candidates,
             commands::market::stock_fund_flow,
             commands::market::stock_financial_reports,
             commands::market::get_watchlist,

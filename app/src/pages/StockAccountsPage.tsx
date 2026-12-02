@@ -17,6 +17,7 @@ import { generateDailyOperationPlans } from "@/lib/dailyOperationPlan";
 import { AccountStrategyAdvice } from "@/components/stock/AccountStrategyAdvice";
 import { HoldingSwingPanel } from "@/components/stock/HoldingSwingPanel";
 import { HoldingValuePanel } from "@/components/stock/HoldingValuePanel";
+import { SectorStockPicker } from "@/components/stock/SectorStockPicker";
 import { readStockAccounts as readAccounts, saveStockAccounts as saveAccounts } from "@/lib/stockAccountStorage";
 
 const money = (n: number | null | undefined) => n == null ? "—" : `¥${n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -121,7 +122,7 @@ export default function StockAccountsPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>行情每 10 秒刷新 · 最近获取 {market.fetchedAt || "尚未获取"} · 每只证券标注报价时间，闭市报价可能为上一交易日</span><span>数量与成本来自最近导入，新增买卖需重新同步或导入账本</span></div>
             {market.error && <p role="status" className="text-xs text-destructive">{market.error}</p>}
             <nav aria-label="账户功能" className="flex flex-wrap gap-1 border-b pb-2">{[["overview", "持仓概览"], ["analysis", "持仓分析"], ["market", "市场机会"], ["swing", "波段操作"], ["transactions", "买卖流水"]].map(([key, label]) => <Button key={key} variant={tab === key ? "secondary" : "ghost"} size="sm" onClick={() => setTab(key)} aria-current={tab === key ? "page" : undefined}>{label}</Button>)}</nav>
-            {tab === "analysis" && <AccountReviewPanel key={`analysis-${selected.id}`} account={{...selected, positions: valuedPositions}} quotes={market.quotes} quoteError={market.error} />}
+            {tab === "analysis" && <div className="space-y-4"><SectorStockPicker key={`sector-${selected.id}`} account={{...selected, positions: valuedPositions}} /><AccountReviewPanel key={`analysis-${selected.id}`} account={{...selected, positions: valuedPositions}} quotes={market.quotes} quoteError={market.error} /></div>}
             {tab === "market" && <AccountMarketPanel key={`market-${selected.id}-${selected.syncedAt ?? ""}`} account={selected} quotes={market.quotes} quoteError={market.error} />}
             {tab === "overview" && <>
             <div className="grid gap-3 sm:grid-cols-3">

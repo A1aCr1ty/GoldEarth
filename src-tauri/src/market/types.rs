@@ -212,6 +212,17 @@ pub struct StockIndustry {
     pub industry: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SectorStockPool {
+    pub query: String,
+    pub sector: SectorQuote,
+    pub sector_kind: String,
+    pub fetched_at: String,
+    pub total: usize,
+    pub stocks: Vec<RankItem>,
+}
+
 /// 账户市场页需要的一次性行情快照
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

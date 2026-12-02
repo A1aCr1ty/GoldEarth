@@ -20,7 +20,10 @@ use std::time::{Duration, Instant};
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 
-use types::{Candle, FundFlow, MarketOverview, Period, Quote, RankItem, RankKind, SectorQuote, StockIndustry, Trend};
+use types::{
+    Candle, FundFlow, MarketOverview, Period, Quote, RankItem, RankKind, SectorQuote,
+    SectorStockPool, StockIndustry, Trend,
+};
 
 /// 缓存条目：存原始 JSON，接口换结构了也不会把缓存打穿
 static CACHE: Lazy<Mutex<HashMap<String, (Instant, serde_json::Value)>>> =
@@ -219,8 +222,7 @@ pub async fn kline(code: &str, period: Period, limit: usize) -> Result<Vec<Candl
             Err(fallback_error) => {
                 return Err(format!(
                     "{}；腾讯备用 K 线也失败：{fallback_error}",
-                    eastmoney_error
-                        .unwrap_or_else(|| "东方财富没有返回 K 线数据".into())
+                    eastmoney_error.unwrap_or_else(|| "东方财富没有返回 K 线数据".into())
                 ));
             }
         }
@@ -303,12 +305,27 @@ pub async fn rankings(kind: RankKind, limit: usize) -> Result<Vec<RankItem>, Str
     Ok(items)
 }
 
-async fn sector_page(page: usize) -> Result<(usize, Vec<SectorQuote>), String> {
+async fn fetch_sector_json(url: &str) -> Result<serde_json::Value, String> {
+    let mut last_error = String::new();
+    for attempt in 0..3 {
+        match fetch_json(url).await {
+            Ok(value) => return Ok(value),
+            Err(error) => last_error = error,
+        }
+        if attempt < 2 {
+            tokio::time::sleep(Duration::from_millis(250 * (attempt + 1) as u64)).await;
+        }
+    }
+    Err(last_error)
+}
+
+async fn sector_page(page: usize, kind: &str) -> Result<(usize, Vec<SectorQuote>), String> {
+    let board_type = if kind == "concept" { "3" } else { "2" };
     let url = format!(
         "https://push2.eastmoney.com/api/qt/clist/get?pn={page}&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3\
-         &fs=m:90+t:2+f:!50&fields=f2,f3,f12,f14,f62,f104,f105,f106,f128,f136,f140,f184"
+         &fs=m:90+t:{board_type}+f:!50&fields=f2,f3,f12,f14,f62,f104,f105,f106,f128,f136,f140,f184"
     );
-    let value = fetch_json(&url).await?;
+    let value = fetch_sector_json(&url).await?;
     let total = value
         .get("data")
         .and_then(|d| d.get("total"))
@@ -317,34 +334,167 @@ async fn sector_page(page: usize) -> Result<(usize, Vec<SectorQuote>), String> {
     Ok((total, eastmoney::parse_sectors(&value)))
 }
 
-pub async fn sector_quotes() -> Result<Vec<SectorQuote>, String> {
-    let key = "sectors:industry:v1";
-    if let Some(value) = cache_get(key, TTL_QUOTE) {
+async fn sector_quotes_by_kind(kind: &str) -> Result<Vec<SectorQuote>, String> {
+    let key = format!("sectors:{kind}:v1");
+    if let Some(value) = cache_get(&key, TTL_QUOTE) {
         if let Ok(items) = serde_json::from_value::<Vec<SectorQuote>>(value) {
             if !items.is_empty() {
                 return Ok(items);
             }
         }
     }
-    let (total, first) = sector_page(1).await?;
+    let (total, first) = sector_page(1, kind).await?;
     let pages = total.div_ceil(100);
     if pages == 0 || pages > 20 {
-        return Err(format!("行业板块分页数量异常：{total}"));
+        return Err(format!("板块分页数量异常：{total}"));
     }
     let mut all = first;
     for page in 2..=pages {
-        let (_, mut items) = sector_page(page).await?;
+        let (_, mut items) = sector_page(page, kind).await?;
         all.append(&mut items);
     }
     let mut seen = HashSet::new();
     all.retain(|item| seen.insert(item.code.clone()));
     if all.is_empty() {
-        return Err("没有取到行业板块数据".into());
+        return Err("没有取到板块数据".into());
     }
     if let Ok(value) = serde_json::to_value(&all) {
-        cache_put(key, &value);
+        cache_put(&key, &value);
     }
     Ok(all)
+}
+
+pub async fn sector_quotes() -> Result<Vec<SectorQuote>, String> {
+    sector_quotes_by_kind("industry").await
+}
+
+fn normalized_sector_name(value: &str) -> String {
+    value
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, 'Ⅰ' | 'Ⅱ' | 'Ⅲ' | 'ⅰ' | 'ⅱ' | 'ⅲ'))
+        .collect()
+}
+
+fn sector_match_score(sector: &SectorQuote, query: &str) -> Option<(u8, usize)> {
+    let query = query.trim();
+    let normalized = normalized_sector_name(query);
+    if normalized.is_empty() {
+        return None;
+    }
+    if sector.code.eq_ignore_ascii_case(query) {
+        return Some((0, 0));
+    }
+    let name = normalized_sector_name(&sector.name);
+    let rank = if name == normalized {
+        1
+    } else if name.starts_with(&normalized) {
+        2
+    } else if name.contains(&normalized) {
+        3
+    } else {
+        return None;
+    };
+    Some((rank, name.chars().count()))
+}
+
+fn is_a_share(code: &str) -> bool {
+    let Some(symbol) = code.strip_prefix("sh").or_else(|| code.strip_prefix("sz")) else {
+        return false;
+    };
+    if code.starts_with("sh") {
+        matches!(symbol.get(..3), Some("600" | "601" | "603" | "605" | "688"))
+    } else {
+        matches!(
+            symbol.get(..3),
+            Some("000" | "001" | "002" | "003" | "300" | "301")
+        )
+    }
+}
+
+async fn resolve_sector(query: &str) -> Result<(SectorQuote, String), String> {
+    let mut matches = Vec::new();
+    let mut errors = Vec::new();
+    match sector_quotes_by_kind("industry").await {
+        Ok(sectors) => matches.extend(sectors.into_iter().filter_map(|sector| {
+            sector_match_score(&sector, query).map(|score| (score, "industry", sector))
+        })),
+        Err(error) => errors.push(error),
+    }
+    matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    let exact = matches.first().is_some_and(|item| item.0.0 <= 1)
+        && matches.get(1).is_none_or(|item| item.0 != matches[0].0);
+    if !exact {
+        match sector_quotes_by_kind("concept").await {
+            Ok(sectors) => matches.extend(sectors.into_iter().filter_map(|sector| {
+                sector_match_score(&sector, query).map(|score| (score, "concept", sector))
+            })),
+            Err(error) => errors.push(error),
+        }
+    }
+    matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    matches.dedup_by(|a, b| a.2.code == b.2.code);
+    let Some((_, kind, sector)) = matches.first().cloned() else {
+        if !errors.is_empty() && matches.is_empty() {
+            return Err(format!("板块列表获取失败：{}", errors.join("；")));
+        }
+        return Err(format!(
+            "未找到与“{query}”匹配的行业或概念板块，请输入更完整的板块名称"
+        ));
+    };
+    if matches.len() > 1 && matches[0].0 == matches[1].0 {
+        let names = matches
+            .iter()
+            .take(6)
+            .map(|item| format!("{}（{}）", item.2.name, item.2.code))
+            .collect::<Vec<_>>()
+            .join("、");
+        return Err(format!(
+            "“{query}”匹配到多个板块，请输入更完整的名称：{names}"
+        ));
+    }
+    Ok((sector, kind.to_string()))
+}
+
+pub async fn sector_stock_pool(query: &str, limit: usize) -> Result<SectorStockPool, String> {
+    let query = query.trim();
+    if query.is_empty() || query.chars().count() > 40 {
+        return Err("板块名称应为 1 至 40 个字符".into());
+    }
+    let (sector, sector_kind) = resolve_sector(query).await?;
+    let limit = limit.clamp(10, 60);
+    let url = format!(
+        "https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz={limit}&po=1&np=1&fltt=2&invt=2&fid=f6\
+         &fs=b:{}+f:!50&fields=f2,f3,f4,f5,f6,f7,f8,f9,f10,f12,f14,f15,f16,f17,f18,f20,f21,f23,f62",
+        sector.code
+    );
+    let value = fetch_sector_json(&url).await?;
+    let total = value
+        .get("data")
+        .and_then(|data| data.get("total"))
+        .and_then(|total| total.as_u64())
+        .unwrap_or(0) as usize;
+    let mut stocks: Vec<RankItem> = eastmoney::parse_ranks(&value)
+        .into_iter()
+        .filter(|stock| is_a_share(&stock.code))
+        .collect();
+    let mut seen = HashSet::new();
+    stocks.retain(|stock| seen.insert(stock.code.clone()));
+    if stocks.is_empty() {
+        return Err(format!(
+            "板块“{}”没有取得可分析的沪深 A 股成分",
+            sector.name
+        ));
+    }
+    Ok(SectorStockPool {
+        query: query.to_string(),
+        sector,
+        sector_kind,
+        fetched_at: chrono::Local::now().to_rfc3339(),
+        total,
+        stocks,
+    })
 }
 
 pub async fn stock_industries(codes: &[String]) -> Result<Vec<StockIndustry>, String> {
@@ -391,11 +541,8 @@ pub async fn overview(codes: &[String]) -> MarketOverview {
         enrich_names(&mut items).await;
         Ok::<Vec<Quote>, String>(items)
     };
-    let (indices, sectors, industries) = tokio::join!(
-        indices_future,
-        sector_quotes(),
-        stock_industries(codes)
-    );
+    let (indices, sectors, industries) =
+        tokio::join!(indices_future, sector_quotes(), stock_industries(codes));
     let mut warnings = Vec::new();
     let indices = indices.unwrap_or_else(|error| {
         warnings.push(format!("主要指数获取失败：{error}"));
@@ -475,18 +622,69 @@ mod tests {
         assert_eq!(Period::Day.klt(), "101");
     }
 
+    #[test]
+    fn sector_matching_prefers_exact_names_and_accepts_board_codes() {
+        let sector = SectorQuote {
+            code: "BK1036".into(),
+            name: "半导体Ⅱ".into(),
+            ..Default::default()
+        };
+        assert_eq!(sector_match_score(&sector, "BK1036"), Some((0, 0)));
+        assert_eq!(sector_match_score(&sector, "半导体"), Some((1, 3)));
+        assert_eq!(sector_match_score(&sector, "导体"), Some((3, 3)));
+        assert_eq!(sector_match_score(&sector, "白酒"), None);
+    }
+
+    #[test]
+    fn sector_universe_excludes_funds_b_shares_and_beijing_stocks() {
+        assert!(is_a_share("sh600519"));
+        assert!(is_a_share("sh688981"));
+        assert!(is_a_share("sz300750"));
+        assert!(!is_a_share("sh510300"));
+        assert!(!is_a_share("sh900901"));
+        assert!(!is_a_share("bj920001"));
+    }
+
+    #[tokio::test]
+    #[ignore = "需要联网"]
+    async fn live_fetch_sector_stock_pool() {
+        let pool = sector_stock_pool("半导体", 10).await.expect("板块成分股");
+        assert!(matches!(pool.sector_kind.as_str(), "industry" | "concept"));
+        assert_eq!(pool.stocks.len(), 10);
+        assert!(pool.total >= pool.stocks.len());
+        assert!(pool.stocks.iter().all(|stock| is_a_share(&stock.code)));
+    }
+
     /// 验证行业分页与持仓行业匹配；公开接口当前单页最多返回 100 条。
     #[tokio::test]
     #[ignore = "需要联网"]
     async fn live_fetch_market_overview() {
         let snapshot = overview(&["sh600519".into(), "sz000001".into()]).await;
-        println!("指数 {} 个，行业 {} 个，持仓行业 {:?}", snapshot.indices.len(), snapshot.sectors.len(), snapshot.stock_industries);
-        assert!(snapshot.sectors.len() > 100, "必须取回后续分页，而非只有涨幅前 100");
+        println!(
+            "指数 {} 个，行业 {} 个，持仓行业 {:?}",
+            snapshot.indices.len(),
+            snapshot.sectors.len(),
+            snapshot.stock_industries
+        );
+        assert!(
+            snapshot.sectors.len() > 100,
+            "必须取回后续分页，而非只有涨幅前 100"
+        );
         assert_eq!(snapshot.stock_industries.len(), 2);
         for stock in &snapshot.stock_industries {
-            assert!(snapshot.sectors.iter().any(|sector| sector.name == stock.industry), "持仓行业 {} 必须能匹配板块", stock.industry);
+            assert!(
+                snapshot
+                    .sectors
+                    .iter()
+                    .any(|sector| sector.name == stock.industry),
+                "持仓行业 {} 必须能匹配板块",
+                stock.industry
+            );
         }
-        assert!(snapshot.indices.iter().any(|quote| quote.code == "sh000001"));
+        assert!(snapshot
+            .indices
+            .iter()
+            .any(|quote| quote.code == "sh000001"));
         assert!(snapshot.warnings.is_empty(), "{:?}", snapshot.warnings);
     }
 
