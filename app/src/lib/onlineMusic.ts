@@ -9,6 +9,7 @@ export interface OnlineMusic {
   downloadable?: boolean;
   streamUrl?: string;
   genre?: string;
+  aiGenerated?: boolean;
   pageId: number;
   title: string;
   artist: string;

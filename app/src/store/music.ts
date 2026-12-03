@@ -67,6 +67,7 @@ export const useMusic = create<MusicState>((set, get) => ({
       const blob = streaming ? null : await downloadCatalogMusic(item);
       const track: MusicTrack = { id, title: item.title, artist: item.artist, filename: item.filename,
         format: item.format, size: blob?.size ?? 0, duration: item.duration, favorite: false, blob,
+        aiGenerated: item.aiGenerated,
         ...(streaming ? { streamUrl: `https://api.audius.co/v1/tracks/${item.sourceId}/stream?app_name=GoldEarth` } : {}),
         source: { name: musicProviderName(item), url: item.pageUrl, license: item.license } };
       await saveMusic([track]);

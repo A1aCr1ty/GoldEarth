@@ -182,8 +182,8 @@ pub async fn music_catalog_search(
     offset: u32,
 ) -> Result<Value, String> {
     let query = query.trim();
-    if query.is_empty() || query.chars().count() > 120 || offset > 10000 {
-        return Err("请输入 1–120 字的搜索词，或重新开始搜索".into());
+    if query.is_empty() || query.chars().count() > 160 || offset > 10000 {
+        return Err("搜索词过长，或请重新开始搜索".into());
     }
     match source.as_str() {
         "archive" => archive_search(query, offset).await,

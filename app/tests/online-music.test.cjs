@@ -123,14 +123,41 @@ test('Archive search chooses one audio format per recording and rejects restrict
   assert.equal(catalog.parseArchiveMusic({ records: [{ ...record, metadata: { ...record.metadata, licenseurl: null } }] }).items.length, 0);
 });
 
+test('AI discovery adds an explicit query and only accepts tracks identified as AI-generated', () => {
+  assert.equal(catalog.aiMusicSearchQuery('lofi'), 'AI generated music lofi');
+  assert.equal(catalog.aiMusicSearchQuery('Suno ambient'), 'Suno ambient');
+  assert.equal(catalog.aiMusicSearchQuery(''), 'AI generated music');
+  assert.equal(catalog.isAiMusicMetadata('Again and again'), false);
+  assert.equal(catalog.isAiMusicMetadata('They were produced before the rising popularity of AI-generated music in the 2020s.'), false);
+  assert.equal(catalog.isAiMusicMetadata('This is not AI-generated music'), false);
+  const free = { id: 'Ai123', title: 'Midnight Drive', description: 'AI-generated synthwave track', user: { name: 'Artist' }, duration: 120,
+    is_available: true, is_streamable: true, is_stream_gated: false, access: { stream: true }, permalink: '/artist/song' };
+  const result = catalog.parseAudiusMusic({ data: [free, { ...free, id: 'Human1', description: 'Guitar recording' }] }, 0, true);
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].aiGenerated, true);
+  const attributed = catalog.parseAudiusMusic({ data: [{ ...free, id: 'Ai456', description: null, ai_attribution_user_id: 'Artist1' }] }, 0, true);
+  assert.equal(attributed.items.length, 1);
+});
+
+test('Archive AI discovery reads recording or file metadata without weakening audio restrictions', () => {
+  const record = { metadata: { identifier: 'ai-music', title: 'Experiments', subject: ['AI generated', 'Electronic'], creator: 'Artist', licenseurl: 'https://creativecommons.org/licenses/by/4.0/' },
+    files: [{ name: 'song.mp3', size: '2000', title: 'Song', length: '03:12' }] };
+  const result = catalog.parseArchiveMusic({ records: [record] }, true);
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].aiGenerated, true);
+  const human = { ...record, metadata: { ...record.metadata, subject: ['Jazz'] } };
+  assert.equal(catalog.parseArchiveMusic({ records: [human] }, true).items.length, 0);
+});
+
 test('stream-only songs persist as online entries without downloading audio or trusting supplied URLs', async () => {
   let downloads = 0;
   const { store, saved } = storeHarness(async () => { downloads++; throw Error('should not download'); });
   const item = { provider: 'audius', sourceId: 'Ab123', pageId: 0, title: 'Free song', artist: 'Artist', filename: 'Free song.mp3', format: 'MP3',
-    duration: 120, downloadable: false, streamUrl: 'https://untrusted.example/audio.mp3', pageUrl: 'https://audius.co/artist/song', license: 'All rights reserved' };
+    duration: 120, downloadable: false, streamUrl: 'https://untrusted.example/audio.mp3', pageUrl: 'https://audius.co/artist/song', license: 'All rights reserved', aiGenerated: true };
   await store.getState().importOnline(item);
   assert.equal(downloads, 0);
   assert.equal(saved[0].blob, null);
   assert.equal(saved[0].streamUrl, 'https://api.audius.co/v1/tracks/Ab123/stream?app_name=GoldEarth');
   assert.equal(saved[0].source.name, 'Audius');
+  assert.equal(saved[0].aiGenerated, true);
 });

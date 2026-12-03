@@ -3,28 +3,45 @@ import { MAX_ONLINE_AUDIO_BYTES, OnlineMusic, OnlineMusicResults, downloadOnline
 
 export type MusicProvider = "audius" | "archive" | "commons";
 export const MUSIC_PROVIDERS: { id: MusicProvider; name: string; description: string }[] = [
-  { id: "audius", name: "Audius", description: "独立音乐 · 免费在线播放" },
-  { id: "archive", name: "Internet Archive", description: "开放授权录音 · 可下载" },
-  { id: "commons", name: "Wikimedia Commons", description: "公共音频 · 可下载" },
+  { id: "audius", name: "Audius", description: "创作者标记的 AI 音乐 · 免费在线播放" },
+  { id: "archive", name: "Internet Archive", description: "AI 音乐开放录音 · 可下载" },
 ];
+export const DEFAULT_AI_MUSIC_QUERY = "AI generated music";
+const AI_METADATA = /(?:\bai[\s_.-]*(?:generated|created|composed|music)\b|\b(?:generated|created|composed)\s+(?:by|with|using)\s+ai\b|\bartificial\s+intelligence\b|\baimusic\b|\bsuno\b|\budio\b|AI\s*(?:创作|生成|作曲)|人工智能)/i;
+const AI_NEGATION = /(?:\b(?:not|never|without|before|prior\s+to|predates?)\b[^.!?\n]{0,120}(?:\bai\b|artificial\s+intelligence)|\bno\s+ai\b|(?:非|并非|不是)\s*AI|AI\s*(?:生成|创作)?\s*音乐?[^。！？\n]{0,30}(?:之前|以前))/i;
+
+export function isAiMusicMetadata(...values: unknown[]): boolean {
+  return values.some(value => Array.isArray(value)
+    ? isAiMusicMetadata(...value)
+    : typeof value === "string" && AI_METADATA.test(value) && !AI_NEGATION.test(value));
+}
+
+export function aiMusicSearchQuery(query: string) {
+  const text = query.trim();
+  if (!text || isAiMusicMetadata(text)) return text || DEFAULT_AI_MUSIC_QUERY;
+  return `${DEFAULT_AI_MUSIC_QUERY} ${text}`;
+}
 export const musicProviderName = (item: OnlineMusic) => MUSIC_PROVIDERS.find(p => p.id === (item.provider ?? "commons"))?.name ?? "公开音频";
 
 function text(value: unknown): string {
   if (Array.isArray(value)) return value.map(text).filter(Boolean).join(" / ");
   return typeof value === "string" ? value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300) : "";
 }
-export function parseAudiusMusic(data: any, offset = 0): OnlineMusicResults {
+export function parseAudiusMusic(data: any, offset = 0, aiOnly = false): OnlineMusicResults {
   if (!Array.isArray(data?.data)) throw new Error("Audius 返回了无效数据，请重试。");
   const items: OnlineMusic[] = [];
   for (const track of data.data) {
+    const aiGenerated = track.ai_attribution_user_id != null
+      || isAiMusicMetadata(track.title, track.description, track.tags, track.orig_filename);
     if (!/^[A-Za-z0-9]+$/.test(track.id ?? "") || track.is_available !== true || track.is_streamable !== true
-        || track.is_stream_gated !== false || track.access?.stream !== true || track.is_delete || track.is_unlisted) continue;
+        || track.is_stream_gated !== false || track.access?.stream !== true || track.is_delete || track.is_unlisted
+        || (aiOnly && !aiGenerated)) continue;
     const pageUrl = `https://audius.co${typeof track.permalink === "string" && /^\/[A-Za-z0-9_\-/]+$/.test(track.permalink) ? track.permalink : `/tracks/${track.id}`}`;
     const streamUrl = `https://api.audius.co/v1/tracks/${track.id}/stream?app_name=GoldEarth`;
     items.push({ provider: "audius", sourceId: track.id, pageId: 0, title: text(track.title) || "未命名歌曲",
       artist: text(track.user?.name) || "未知歌手", filename: `${text(track.title) || track.id}.mp3`, format: "MP3",
       mime: "audio/mpeg", size: 0, duration: Number(track.duration) || 0, url: streamUrl, streamUrl, pageUrl,
-      license: text(track.license) || "授权信息见来源页", downloadable: false, genre: text(track.genre) });
+      license: text(track.license) || "授权信息见来源页", downloadable: false, genre: text(track.genre), aiGenerated });
   }
   return { items, nextOffset: data.data.length >= 20 && offset + 20 <= 10000 ? offset + 20 : null };
 }
@@ -48,12 +65,13 @@ function durationValue(value: unknown): number {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : 0;
 }
 
-export function parseArchiveMusic(data: any): OnlineMusicResults {
+export function parseArchiveMusic(data: any, aiOnly = false): OnlineMusicResults {
   if (!Array.isArray(data?.records)) throw new Error("Internet Archive 返回了无效数据，请重试。");
   const items: OnlineMusic[] = [];
   for (const record of data.records) {
     const metadata = record.metadata;
     const identifier = metadata?.identifier;
+    const aiRecord = isAiMusicMetadata(metadata?.title, metadata?.description, metadata?.subject);
     const license = licenseText(metadata?.licenseurl);
     if (!metadata || !license || !/^[A-Za-z0-9_.-]{1,256}$/.test(identifier ?? "") || [".", ".."].includes(identifier)
         || trueValue(record.is_dark) || trueValue(metadata.nodownload) || trueValue(metadata["access-restricted-item"])) continue;
@@ -66,9 +84,10 @@ export function parseArchiveMusic(data: any): OnlineMusicResults {
       const filename: string = typeof file.name === "string" ? file.name : "";
       const format = filename.split(".").pop()?.toUpperCase() ?? "";
       const size = Number(file.size);
+      const aiGenerated = aiRecord || isAiMusicMetadata(file.title, file.name, file.description);
       if (!/^(MP3|WAV|FLAC|M4A|AAC|OGG|OGA|OPUS|WEBM|AIFF|AIF)$/.test(format)
           || filename.split("/").some(part => part === "." || part === "..") || trueValue(file.private)
-          || !Number.isFinite(size) || size <= 0 || size > MAX_ONLINE_AUDIO_BYTES) continue;
+          || !Number.isFinite(size) || size <= 0 || size > MAX_ONLINE_AUDIO_BYTES || (aiOnly && !aiGenerated)) continue;
       const key = String(file.original || filename).replace(/\.[^.]+$/, "");
       if (seen.has(key)) continue;
       seen.add(key);
@@ -77,7 +96,7 @@ export function parseArchiveMusic(data: any): OnlineMusicResults {
         title: text(file.title) || filename.replace(/\.[^.]+$/, ""), artist: text(file.artist || file.creator || metadata.creator) || "未知演奏者",
         filename, format, mime, size, duration: durationValue(file.length), genre: text(file.genre),
         url: `https://archive.org/download/${encodeURIComponent(identifier)}/${filename.split("/").map(encodeURIComponent).join("/")}`,
-        pageUrl: `https://archive.org/details/${encodeURIComponent(identifier)}`, license, downloadable: true });
+        pageUrl: `https://archive.org/details/${encodeURIComponent(identifier)}`, license, downloadable: true, aiGenerated });
       if (++count >= 12) break;
     }
   }
@@ -113,10 +132,11 @@ export async function searchMusicProvider(provider: MusicProvider, query: string
   query = query.trim();
   if (!query || query.length > 120) throw new Error("请输入 1–120 字的搜索词。");
   if (provider === "commons") return searchOnlineMusic(query, offset);
-  const data = isTauri() ? await invoke("music_catalog_search", { source: provider, query, offset })
-    : provider === "audius" ? await publicJson(`https://api.audius.co/v1/tracks/search?${new URLSearchParams({ query, limit: "20", offset: String(offset), app_name: "GoldEarth" })}`)
-      : await browserArchiveSearch(query, offset);
-  return provider === "audius" ? parseAudiusMusic(data, offset) : parseArchiveMusic(data);
+  const aiQuery = aiMusicSearchQuery(query);
+  const data = isTauri() ? await invoke("music_catalog_search", { source: provider, query: aiQuery, offset })
+    : provider === "audius" ? await publicJson(`https://api.audius.co/v1/tracks/search?${new URLSearchParams({ query: aiQuery, limit: "20", offset: String(offset), app_name: "GoldEarth" })}`)
+      : await browserArchiveSearch(aiQuery, offset);
+  return provider === "audius" ? parseAudiusMusic(data, offset, true) : parseArchiveMusic(data, true);
 }
 
 export async function downloadCatalogMusic(item: OnlineMusic): Promise<Blob> {

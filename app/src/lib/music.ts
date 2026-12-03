@@ -10,6 +10,7 @@ export interface MusicTrack {
   favorite: boolean;
   blob: Blob | null;
   streamUrl?: string;
+  aiGenerated?: boolean;
   source?: { name: string; url: string; license: string };
 }
 
