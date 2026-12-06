@@ -5,23 +5,33 @@ export interface TrackerSubject { id: string; name: string; category: string }
 export interface TrackerPoint { date: string; value: number; url: string }
 export interface TrackerSeries { id: string; subject: string; name: string; basis: string; unit: string; frequency: "daily" | "monthly"; points: TrackerPoint[] }
 export interface TrackerReport { query: TrackerQuery; fetchedAt: string; subjects: TrackerSubject[]; series: TrackerSeries[]; sources: { name: string; url: string; status: string; message: string }[]; notes: string[] }
+export interface NightQuote {
+  id: string; name: string; group: string; price: number; change: number; changePct: number;
+  previousSettlement: number; open: number; high: number; low: number; unit: string;
+  tradeDate: string; time: string; sourceUrl: string;
+}
+export interface NightQuoteReport { fetchedAt: string; quotes: NightQuote[]; warnings: string[]; sourceUrl: string }
 export interface TrackerWatch { query: TrackerQuery; name: string }
 export interface TrackerObservation { id: string; domain: Domain; subject: string; name: string; basis: string; unit: string; date: string; value: number; url: string }
 export interface TrackerSaved { watches: TrackerWatch[]; observations: TrackerObservation[] }
 export const tracker = {
   bootstrap: () => invoke<TrackerSaved>("tracker_bootstrap"),
   report: (query: TrackerQuery, force = false) => invoke<TrackerReport>("tracker_report", { query, force }),
+  nightQuotes: () => invoke<NightQuoteReport>("tracker_night_quotes"),
   mutate: (action: string, data: { watch?: TrackerWatch; observation?: TrackerObservation; id?: string }) => invoke<TrackerSaved>("tracker_mutate", { action, watch: null, observation: null, id: null, ...data }),
 };
 export const METALS: TrackerSubject[] = [
-  ["AU0", "沪金主连", "国内贵金属"], ["AG0", "沪银主连", "国内贵金属"],
+  ["AU0", "沪金主连", "国内贵金属"], ["AG0", "沪银主连", "国内贵金属"], ["SC0", "上海原油主连", "国内能源"],
   ["CU0", "沪铜主连", "国内工业金属"], ["AL0", "沪铝主连", "国内工业金属"],
   ["SN0", "沪锡主连", "国内工业金属"], ["ZN0", "沪锌主连", "国内工业金属"],
   ["PB0", "沪铅主连", "国内工业金属"], ["NI0", "沪镍主连", "国内工业金属"],
   ["LC0", "碳酸锂主连", "能源金属"], ["APT", "钨 · 仲钨酸铵", "小金属"],
   ["XAUUSD", "美元/黄金 · 现货", "国外贵金属"], ["GC", "纽约金主连", "国外贵金属"],
   ["SI", "纽约银主连", "国外贵金属"], ["CAD", "伦敦铜主连", "国外工业金属"],
-  ["HG", "纽约铜主连", "国外工业金属"], ["OIL", "布伦特原油主连", "能源"],
+  ["HG", "纽约铜主连", "国外工业金属"], ["CL", "WTI原油主连", "能源"], ["OIL", "布伦特原油主连", "能源"],
+  ["CHA50CFD", "富时中国A50期货", "指数期货"], ["HSI", "恒生指数期货", "指数期货"],
+  ["NQ", "纳斯达克100指数期货", "指数期货"], ["ES", "标普500指数期货", "指数期货"],
+  ["YM", "道琼斯指数期货", "指数期货"], ["NK", "日经225指数期货", "指数期货"],
 ].map(([id, name, category]) => ({ id, name, category }));
 export function dateKey(date: string): number { const parts = date.split("-").map(Number); return parts.length >= 2 && parts[1] >= 1 && parts[1] <= 12 ? parts[0] * 12 + parts[1] - 1 : NaN; }
 export function trackerWindow(series: TrackerSeries, months: number, endMonth?: string): TrackerPoint[] {

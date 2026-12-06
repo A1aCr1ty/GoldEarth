@@ -1,4 +1,4 @@
-//! 汽车销量、报价快照与大宗商品行情。每个来源、单位、指标独立保存，缺失值不补零。
+//! 汽车销量、报价快照、大宗商品与指数期货行情。每个来源、单位、指标独立保存，缺失值不补零。
 use chrono::{Datelike, Local, NaiveDate, Utc};
 use dom_query::Document;
 use once_cell::sync::Lazy;
@@ -62,6 +62,32 @@ pub struct Report {
     pub notes: Vec<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightQuote {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    pub price: f64,
+    pub change: f64,
+    pub change_pct: f64,
+    pub previous_settlement: f64,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub unit: String,
+    pub trade_date: String,
+    pub time: String,
+    pub source_url: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightQuoteReport {
+    pub fetched_at: String,
+    pub quotes: Vec<NightQuote>,
+    pub warnings: Vec<String>,
+    pub source_url: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Watch {
     pub query: Query,
     pub name: String,
@@ -104,6 +130,7 @@ pub fn metals() -> Vec<Subject> {
     [
         ("AU0", "沪金主连", "国内贵金属"),
         ("AG0", "沪银主连", "国内贵金属"),
+        ("SC0", "上海原油主连", "国内能源"),
         ("CU0", "沪铜主连", "国内工业金属"),
         ("AL0", "沪铝主连", "国内工业金属"),
         ("SN0", "沪锡主连", "国内工业金属"),
@@ -117,7 +144,14 @@ pub fn metals() -> Vec<Subject> {
         ("SI", "纽约银主连", "国外贵金属"),
         ("CAD", "伦敦铜主连", "国外工业金属"),
         ("HG", "纽约铜主连", "国外工业金属"),
+        ("CL", "WTI原油主连", "能源"),
         ("OIL", "布伦特原油主连", "能源"),
+        ("CHA50CFD", "富时中国A50期货", "指数期货"),
+        ("HSI", "恒生指数期货", "指数期货"),
+        ("NQ", "纳斯达克100指数期货", "指数期货"),
+        ("ES", "标普500指数期货", "指数期货"),
+        ("YM", "道琼斯指数期货", "指数期货"),
+        ("NK", "日经225指数期货", "指数期货"),
     ]
     .into_iter()
     .map(|(id, name, category)| Subject {
@@ -152,7 +186,7 @@ fn validate(q: &Query) -> Result<(), String> {
         }
         "metals" => {
             if !metals().iter().any(|s| s.id == q.subject) {
-                return Err("不支持的金属品种".into());
+                return Err("不支持的期货品种".into());
             }
         }
         _ => return Err("无效追踪类型".into()),
@@ -180,7 +214,7 @@ pub async fn mutate(
                 || w.name.trim().is_empty()
                 || w.name.chars().count() > 100
             {
-                return Err("请选择具体车型或金属".into());
+                return Err("请选择具体车型或品种".into());
             }
             s.watches.retain(|x| {
                 !(x.query.domain == w.query.domain
@@ -222,10 +256,12 @@ pub async fn mutate(
                     "元/克",
                     "元/千克",
                     "元/吨",
+                    "元/桶",
                     "美元/盎司",
                     "美元/磅",
                     "美元/吨",
                     "美元/桶",
+                    "点",
                 ]
                 .contains(&o.unit.as_str())
                 || (o.domain == "cars" && o.unit != "元/辆")
@@ -667,9 +703,164 @@ fn overseas(symbol: &str) -> Option<(&'static str, &'static str, f64)> {
         "SI" => Some(("COMEX 白银主连", "美元/盎司", 1.0)),
         "CAD" => Some(("LME 铜主连", "美元/吨", 1.0)),
         "HG" => Some(("COMEX 铜主连", "美元/磅", 0.01)),
+        "CL" => Some(("NYMEX WTI 原油主连", "美元/桶", 1.0)),
         "OIL" => Some(("布伦特原油主连", "美元/桶", 1.0)),
+        "CHA50CFD" => Some(("富时中国 A50 期货", "点", 1.0)),
+        "HSI" => Some(("恒生指数期货", "点", 1.0)),
+        "NQ" => Some(("纳斯达克 100 指数期货", "点", 1.0)),
+        "ES" => Some(("标普 500 指数期货", "点", 1.0)),
+        "YM" => Some(("道琼斯指数期货", "点", 1.0)),
+        "NK" => Some(("日经 225 指数期货", "点", 1.0)),
         _ => None,
     }
+}
+
+const NIGHT_SYMBOLS: &[(&str, &str, &str, &str, &str)] = &[
+    ("nf_AU0", "AU0", "沪金主连", "国内夜盘 · 贵金属", "元/克"),
+    ("nf_AG0", "AG0", "沪银主连", "国内夜盘 · 贵金属", "元/千克"),
+    ("nf_SC0", "SC0", "上海原油主连", "国内夜盘 · 能源", "元/桶"),
+    ("hf_GC", "GC", "纽约金主连", "海外时段 · 贵金属", "美元/盎司"),
+    ("hf_SI", "SI", "纽约银主连", "海外时段 · 贵金属", "美元/盎司"),
+    ("hf_CL", "CL", "WTI原油主连", "海外时段 · 能源", "美元/桶"),
+    ("hf_OIL", "OIL", "布伦特原油主连", "海外时段 · 能源", "美元/桶"),
+    ("hf_CHA50CFD", "CHA50CFD", "富时中国A50", "海外时段 · 指数期货", "点"),
+    ("hf_HSI", "HSI", "恒生指数", "海外时段 · 指数期货", "点"),
+    ("hf_NQ", "NQ", "纳斯达克100", "海外时段 · 指数期货", "点"),
+    ("hf_ES", "ES", "标普500", "海外时段 · 指数期货", "点"),
+    ("hf_YM", "YM", "道琼斯指数", "海外时段 · 指数期货", "点"),
+    ("hf_NK", "NK", "日经225", "海外时段 · 指数期货", "点"),
+];
+const NIGHT_QUOTE_URL: &str = "https://hq.sinajs.cn/list=nf_AU0,nf_AG0,nf_SC0,hf_GC,hf_SI,hf_CL,hf_OIL,hf_CHA50CFD,hf_HSI,hf_NQ,hf_ES,hf_YM,hf_NK";
+
+fn quote_field(columns: &[&str], index: usize) -> Result<f64, String> {
+    columns
+        .get(index)
+        .ok_or("行情字段不完整")?
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .ok_or_else(|| "行情数值无效".into())
+}
+
+fn night_quote(
+    symbol: &str,
+    id: &str,
+    name: &str,
+    group: &str,
+    unit: &str,
+    body: &str,
+) -> Result<NightQuote, String> {
+    let c: Vec<&str> = body.split(',').collect();
+    let (price, open, high, low, previous_settlement, time, trade_date) = if symbol.starts_with("hf_") {
+        if c.len() <= 12 {
+            return Err("海外期货行情字段不完整".into());
+        }
+        (
+            quote_field(&c, 0)?,
+            quote_field(&c, 8)?,
+            quote_field(&c, 4)?,
+            quote_field(&c, 5)?,
+            quote_field(&c, 7)?,
+            c[6].to_string(),
+            c[12].to_string(),
+        )
+    } else {
+        if c.len() <= 17 {
+            return Err("国内期货行情字段不完整".into());
+        }
+        let raw_time = c[1];
+        if raw_time.len() != 6 || !raw_time.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("国内期货报价时间无效".into());
+        }
+        (
+            quote_field(&c, 8)?,
+            quote_field(&c, 2)?,
+            quote_field(&c, 3)?,
+            quote_field(&c, 4)?,
+            quote_field(&c, 10)?,
+            format!("{}:{}:{}", &raw_time[..2], &raw_time[2..4], &raw_time[4..6]),
+            c[17].to_string(),
+        )
+    };
+    if !valid_day(&trade_date) || high < low || high < price || low > price {
+        return Err("报价日期或最高价、最低价关系无效".into());
+    }
+    let change = price - previous_settlement;
+    Ok(NightQuote {
+        id: id.into(),
+        name: name.into(),
+        group: group.into(),
+        price,
+        change,
+        change_pct: change / previous_settlement * 100.0,
+        previous_settlement,
+        open,
+        high,
+        low,
+        unit: unit.into(),
+        trade_date,
+        time,
+        source_url: format!("https://finance.sina.com.cn/futures/quotes/{id}.shtml"),
+    })
+}
+
+fn parse_night_quotes(text: &str) -> Result<(Vec<NightQuote>, Vec<String>), String> {
+    let rows: BTreeMap<&str, &str> = text
+        .lines()
+        .filter_map(|line| {
+            let (declaration, value) = line.trim().split_once("=\"")?;
+            let symbol = declaration.strip_prefix("var hq_str_")?;
+            let body = value.strip_suffix("\";")?;
+            Some((symbol, body))
+        })
+        .collect();
+    let mut quotes = vec![];
+    let mut warnings = vec![];
+    for &(symbol, id, name, group, unit) in NIGHT_SYMBOLS {
+        match rows.get(symbol).filter(|body| !body.is_empty()) {
+            Some(body) => match night_quote(symbol, id, name, group, unit, body) {
+                Ok(quote) => quotes.push(quote),
+                Err(e) => warnings.push(format!("{name}：{e}")),
+            },
+            None => warnings.push(format!("{name}：来源未返回报价")),
+        }
+    }
+    if quotes.is_empty() {
+        return Err(format!(
+            "没有可用的夜盘报价{}",
+            warnings.first().map(|w| format!("；{w}")).unwrap_or_default()
+        ));
+    }
+    Ok((quotes, warnings))
+}
+
+pub async fn night_quotes() -> Result<NightQuoteReport, String> {
+    let mut response = CLIENT
+        .get(NIGHT_QUOTE_URL)
+        .header("Referer", "https://finance.sina.com.cn/futures/")
+        .send()
+        .await
+        .map_err(|e| format!("夜盘行情连接失败：{e}"))?
+        .error_for_status()
+        .map_err(|e| format!("夜盘行情响应失败：{e}"))?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        if body.len() + chunk.len() > 1_000_000 {
+            return Err("夜盘行情响应过大".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let (text, _, decode_error) = encoding_rs::GBK.decode(&body);
+    if decode_error {
+        return Err("夜盘行情编码无法识别".into());
+    }
+    let (quotes, warnings) = parse_night_quotes(&text)?;
+    Ok(NightQuoteReport {
+        fetched_at: Utc::now().to_rfc3339(),
+        quotes,
+        warnings,
+        source_url: "https://finance.sina.com.cn/futures/".into(),
+    })
 }
 
 fn range(raw: &str) -> Option<(f64, f64)> {
@@ -942,7 +1133,7 @@ pub async fn report(root: &Path, q: Query, force: bool) -> Result<Report, String
                     }
                 }
             }
-            r.notes.push("国外期货主连不等于现货；连续合约换月可能产生跳变。纽约铜来源以美分/磅发布，页面换算为美元/磅；其他品种保持美元/盎司、美元/吨或美元/桶。".into());
+            r.notes.push("国外期货主连不等于现货或股票指数本身；连续合约换月可能产生跳变。纽约铜来源以美分/磅发布，页面换算为美元/磅；其他品种保持美元/盎司、美元/吨、美元/桶或指数点。".into());
         } else {
             let url=format!("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_data=/InnerFuturesNewService.getDailyKLine?symbol={}",q.subject);
             let data = fetch(root, &q.subject, &url, force, parse_futures).await;
@@ -952,6 +1143,7 @@ pub async fn report(root: &Path, q: Query, force: bool) -> Result<Report, String
                 let unit = match q.subject.as_str() {
                     "AU0" => "元/克",
                     "AG0" => "元/千克",
+                    "SC0" => "元/桶",
                     _ => "元/吨",
                 };
                 for p in v.as_array().into_iter().flatten() {
@@ -1194,7 +1386,40 @@ mod tests {
         assert!(parse_spot_gold("var _data=(null);").is_err());
         assert_eq!(overseas("HG"), Some(("COMEX 铜主连", "美元/磅", 0.01)));
         assert_eq!(overseas("OIL").unwrap().1, "美元/桶");
+        assert_eq!(overseas("CL").unwrap().1, "美元/桶");
+        assert_eq!(overseas("NQ").unwrap().1, "点");
         assert!(overseas("AU0").is_none());
+    }
+    #[test]
+    fn night_quotes_parse_global_and_domestic_sessions() {
+        let text = concat!(
+            "var hq_str_hf_GC=\"3820.236,,3820.000,3821.100,3821.800,3653.600,05:59:58,3770.900,3759.100,0,8,1,2026-12-05,name,0\";\n",
+            "var hq_str_nf_SC0=\"上海原油连续,023000,588.600,597.100,583.100,0.000,594.700,595.100,595.600,0.000,606.000,3,4,18326.000,61469,油,上海原油,2026-12-05\";"
+        );
+        let (quotes, warnings) = parse_night_quotes(text).unwrap();
+        assert_eq!(quotes.len(), 2);
+        assert_eq!(quotes[0].id, "SC0");
+        assert_eq!(quotes[0].time, "02:30:00");
+        assert_eq!(quotes[0].unit, "元/桶");
+        assert!((quotes[0].change_pct - (-10.4 / 606.0 * 100.0)).abs() < 1e-9);
+        assert_eq!(quotes[1].id, "GC");
+        assert_eq!(quotes[1].previous_settlement, 3770.9);
+        assert_eq!(quotes[1].unit, "美元/盎司");
+        assert_eq!(warnings.len(), NIGHT_SYMBOLS.len() - 2);
+        assert!(NIGHT_SYMBOLS.iter().any(|s| s.1 == "NQ"));
+        assert!(!NIGHT_SYMBOLS.iter().any(|s| s.0 == "nf_IF0"));
+        assert!(parse_night_quotes("var hq_str_hf_GC=\"bad\";").is_err());
+    }
+    #[tokio::test]
+    #[ignore]
+    async fn live_night_quotes() {
+        let report = night_quotes().await.unwrap();
+        assert_eq!(report.quotes.len(), NIGHT_SYMBOLS.len(), "{:?}", report.warnings);
+        for id in ["AU0", "AG0", "SC0", "GC", "SI", "CL", "OIL", "CHA50CFD", "HSI", "NQ", "ES", "YM", "NK"] {
+            let quote = report.quotes.iter().find(|q| q.id == id).unwrap();
+            assert!(quote.price > 0.0 && quote.previous_settlement > 0.0, "{id}");
+            println!("{id}: {} {} at {} {}", quote.price, quote.unit, quote.trade_date, quote.time);
+        }
     }
     #[test]
     fn quotes_are_ranges_not_midpoints() {
@@ -1256,7 +1481,14 @@ mod tests {
             ("SI", "美元/盎司"),
             ("CAD", "美元/吨"),
             ("HG", "美元/磅"),
+            ("CL", "美元/桶"),
             ("OIL", "美元/桶"),
+            ("CHA50CFD", "点"),
+            ("HSI", "点"),
+            ("NQ", "点"),
+            ("ES", "点"),
+            ("YM", "点"),
+            ("NK", "点"),
         ] {
             let q = Query {
                 domain: "metals".into(),
@@ -1374,6 +1606,21 @@ mod tests {
     }
     #[tokio::test]
     #[ignore]
+    async fn live_domestic_energy() {
+        let root = std::env::temp_dir().join(format!("ge-domestic-energy-{}", uuid::Uuid::new_v4()));
+        let report = report(&root, Query {
+            domain: "metals".into(),
+            subject: "SC0".into(),
+            month: Local::now().format("%Y-%m").to_string(),
+            segment: "all".into(),
+        }, true).await.unwrap();
+        let series = report.series.iter().find(|s| s.subject == "SC0").unwrap();
+        assert_eq!(series.unit, "元/桶");
+        assert!(series.points.len() > 100);
+        println!("SC0: {} points, {} at {}", series.points.len(), series.points.last().unwrap().value, series.points.last().unwrap().date);
+    }
+    #[tokio::test]
+    #[ignore]
     async fn live_reports_for_cars_and_tungsten() {
         let root = std::env::temp_dir().join(format!("ge-trackers-live-{}", uuid::Uuid::new_v4()));
         let q = Query {
@@ -1415,7 +1662,7 @@ mod tests {
             .iter()
             .any(|s| s.id == "APT-low" && !s.points.is_empty()));
         println!("tungsten {} points", r.series[0].points.len());
-        for id in ["AG0", "CU0", "AL0", "LC0", "ZN0", "PB0", "NI0", "SN0"] {
+        for id in ["AG0", "SC0", "CU0", "AL0", "LC0", "ZN0", "PB0", "NI0", "SN0"] {
             let q = Query {
                 domain: "metals".into(),
                 subject: id.into(),

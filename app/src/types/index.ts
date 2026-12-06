@@ -103,6 +103,12 @@ export interface AppSettings {
   xueqiuCookie?: string;
   /** 小红书登录 Cookie（小红书还要 x-s 签名，填了也未必放行） */
   xiaohongshuCookie?: string;
+  /** MiniMax 开放平台 API Key 或 Token Plan 订阅 Key，用于自动写词 */
+  minimaxApiKey?: string;
+  /** MiniMax 写词模型名，默认 MiniMax-M3 */
+  minimaxMusicModel?: string;
+  /** ACE-Step 1.5 本地 API 服务地址 */
+  aceStepApiUrl?: string;
   /** 冲浪页勾选的平台；未配置（null/缺省）= 默认全选，空数组 = 用户全取消了 */
   exploreSources?: string[] | null;
   /** 冲浪页是否自动刷新；未配置（null/缺省）= 默认开 */

@@ -14,6 +14,9 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [binPath, setBinPath] = useState("");
   const [birthDate, setBirthDate] = useState("");
+  const [minimaxApiKey, setMinimaxApiKey] = useState("");
+  const [minimaxMusicModel, setMinimaxMusicModel] = useState("MiniMax-M3");
+  const [aceStepApiUrl, setAceStepApiUrl] = useState("http://127.0.0.1:8001");
   const [saved, setSaved] = useState(false);
   const [changingStorage, setChangingStorage] = useState(false);
   useEffect(() => {
@@ -22,6 +25,9 @@ export default function SettingsPage() {
       .then((s) => {
         setBinPath(s.agentBinPath ?? "");
         setBirthDate(s.birthDate ?? "");
+        setMinimaxApiKey(s.minimaxApiKey ?? "");
+        setMinimaxMusicModel(s.minimaxMusicModel ?? "MiniMax-M3");
+        setAceStepApiUrl(s.aceStepApiUrl ?? "http://127.0.0.1:8001");
       })
       .catch((e) => setError(String(e)));
   }, []);
@@ -40,6 +46,22 @@ export default function SettingsPage() {
       const s = await tauri.updateSettings({ birthDate: birthDate.trim() });
       // 后端会校验并规范化（补零、挡掉 2 月 30 号），回填存下来的那份
       setBirthDate(s.birthDate ?? "");
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  async function handleSaveMinimax() {
+    try {
+      const s = await tauri.updateSettings({
+        minimaxApiKey: minimaxApiKey.trim(),
+        minimaxMusicModel: minimaxMusicModel.trim() || "MiniMax-M3",
+        aceStepApiUrl: aceStepApiUrl.trim() || "http://127.0.0.1:8001",
+      });
+      setMinimaxApiKey(s.minimaxApiKey ?? "");
+      setMinimaxMusicModel(s.minimaxMusicModel ?? "MiniMax-M3");
+      setAceStepApiUrl(s.aceStepApiUrl ?? "http://127.0.0.1:8001");
       setSaved(true);
       setTimeout(() => setSaved(false), 1500);
     } catch (e) {
@@ -114,6 +136,55 @@ export default function SettingsPage() {
             </div>
             <div className="flex items-center gap-2">
               <Button size="sm" onClick={handleSaveBirthDate}>保存</Button>
+              {saved && <span className="text-xs text-muted-foreground">已保存</span>}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>AI 音乐创作</CardTitle>
+            <CardDescription>MiniMax M3 负责写词，ACE-Step 1.5 在本机生成歌曲。</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <div className="space-y-1.5">
+              <Label htmlFor="minimax-api-key">MiniMax API Key / Token Plan 订阅 Key（自动写词）</Label>
+              <Input
+                id="minimax-api-key"
+                type="password"
+                value={minimaxApiKey}
+                onChange={(e) => setMinimaxApiKey(e.target.value)}
+                placeholder="sk-..."
+                autoComplete="off"
+              />
+              <p className="text-xs text-muted-foreground">
+                仅保存在本机。只有歌词留空时才调用 MiniMax；手动填写歌词或创作纯音乐无需配置。
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="minimax-music-model">MiniMax 写词模型</Label>
+              <Input
+                id="minimax-music-model"
+                value={minimaxMusicModel}
+                onChange={(e) => setMinimaxMusicModel(e.target.value)}
+                placeholder="MiniMax-M3"
+                className="max-w-[20rem]"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="ace-step-api-url">ACE-Step 本地服务地址</Label>
+              <Input
+                id="ace-step-api-url"
+                value={aceStepApiUrl}
+                onChange={(e) => setAceStepApiUrl(e.target.value)}
+                placeholder="http://127.0.0.1:8001"
+                className="max-w-[20rem]"
+              />
+              <p className="text-xs text-muted-foreground">
+                运行 <code>services/acestep/start.ps1</code> 后使用默认地址。首次启动会自动下载模型。
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={handleSaveMinimax}>保存</Button>
               {saved && <span className="text-xs text-muted-foreground">已保存</span>}
             </div>
           </CardContent>

@@ -16,6 +16,10 @@ pub async fn tracker_report(
     trackers::report(&root(&state), query, force).await
 }
 #[tauri::command]
+pub async fn tracker_night_quotes() -> Result<trackers::NightQuoteReport, String> {
+    trackers::night_quotes().await
+}
+#[tauri::command]
 pub async fn tracker_mutate(
     state: State<'_, AppState>,
     action: String,

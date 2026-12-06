@@ -283,6 +283,12 @@ pub struct AppSettings {
     /// 这个字段先留着：用户真需要手动带 Cookie 时有个落点，
     /// 但别以为填了它就会生效。
     pub xianyu_cookie: String,
+    /// MiniMax 开放平台 API Key 或 Token Plan 订阅 Key，用于自动写词。
+    pub minimax_api_key: String,
+    /// MiniMax 写词模型名，默认 MiniMax-M3。
+    pub minimax_music_model: String,
+    /// ACE-Step 1.5 本地 API 服务地址。
+    pub ace_step_api_url: String,
     /// 冲浪页勾选展示哪些平台。
     /// `None` = 还没配过（前端按默认全选处理）；
     /// `Some(vec![])` = 用户主动把四个都取消了——这两种必须分得清，
@@ -309,6 +315,8 @@ pub const MAX_FONT_SCALE: f64 = 1.35;
 pub const DEFAULT_THEME: &str = "system";
 pub const DEFAULT_ACCENT: &str = "default";
 pub const DEFAULT_FONT: &str = "system";
+pub const DEFAULT_MINIMAX_LYRICS_MODEL: &str = "MiniMax-M3";
+pub const DEFAULT_ACE_STEP_API_URL: &str = "http://127.0.0.1:8001";
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -325,6 +333,9 @@ impl Default for AppSettings {
             xueqiu_cookie: String::new(),
             xiaohongshu_cookie: String::new(),
             xianyu_cookie: String::new(),
+            minimax_api_key: String::new(),
+            minimax_music_model: DEFAULT_MINIMAX_LYRICS_MODEL.to_string(),
+            ace_step_api_url: DEFAULT_ACE_STEP_API_URL.to_string(),
             explore_sources: None,
             explore_browser_sources_added: true,
             explore_auto_refresh: None,
@@ -420,6 +431,26 @@ impl AppSettings {
         self.xueqiu_cookie = self.xueqiu_cookie.trim().to_string();
         self.xiaohongshu_cookie = self.xiaohongshu_cookie.trim().to_string();
         self.xianyu_cookie = self.xianyu_cookie.trim().to_string();
+        self.minimax_api_key = self.minimax_api_key.trim().to_string();
+        self.minimax_music_model = {
+            let model = self.minimax_music_model.trim();
+            if model.is_empty()
+                || model.starts_with("music-")
+                || model.starts_with("MiniMax-H3")
+            {
+                DEFAULT_MINIMAX_LYRICS_MODEL.to_string()
+            } else {
+                model.to_string()
+            }
+        };
+        self.ace_step_api_url = {
+            let url = self.ace_step_api_url.trim().trim_end_matches('/');
+            if url.is_empty() {
+                DEFAULT_ACE_STEP_API_URL.to_string()
+            } else {
+                url.to_string()
+            }
+        };
         self.explore_sources = normalize_explore_sources(self.explore_sources);
         self
     }
@@ -445,6 +476,12 @@ pub struct AppSettingsPatch {
     pub xiaohongshu_cookie: Option<String>,
     /// 闲鱼登录 Cookie（目前只存不用，留个落点）
     pub xianyu_cookie: Option<String>,
+    /// MiniMax 开放平台 API Key
+    pub minimax_api_key: Option<String>,
+    /// MiniMax 写词模型名
+    pub minimax_music_model: Option<String>,
+    /// ACE-Step 1.5 本地 API 服务地址
+    pub ace_step_api_url: Option<String>,
     /// 冲浪页勾选的平台：传 `[]` 表示四个都取消（和「不传」是两回事）
     pub explore_sources: Option<Vec<String>>,
     pub explore_auto_refresh: Option<bool>,

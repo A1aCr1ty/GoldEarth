@@ -1,0 +1,4 @@
+.bootstrap/
+.runtime/
+.uv-cache/
+*.log

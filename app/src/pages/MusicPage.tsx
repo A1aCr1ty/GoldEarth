@@ -2,8 +2,8 @@ import { useRef, useState } from "react";
 import { Disc3, Globe2, Headphones, Heart, Library, ListMusic, Music2, Pause, Play, Plus, Search, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { useMusic } from "@/store/music";
 import { AUDIO_ACCEPT, musicTime } from "@/lib/music";
-import { MUSIC_CREATION_ENABLED } from "@/lib/musicCreation";
 import { OnlineMusicSearch } from "@/components/music/OnlineMusicSearch";
+import { MusicCreationPanel } from "@/components/music/MusicCreationPanel";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 export default function MusicPage() {
@@ -24,10 +24,10 @@ export default function MusicPage() {
   }
   return <div className={`music-page ${dragging ? "is-dragging" : ""}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }} onDrop={event => { event.preventDefault(); setDragging(false); void state.importFiles(Array.from(event.dataTransfer.files)); }}>
     <input ref={input} type="file" accept={AUDIO_ACCEPT} multiple className="hidden" onChange={event => { void state.importFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-    <header className="music-header"><div className="music-brand"><span><Headphones size={22} /></span><strong>AI 音乐空间</strong><small>发现人工智能创作的声音</small></div><div className="music-header-actions"><button className="music-button music-button-outline" onClick={() => setCreationOpen(true)}><Sparkles size={16} />AI 创作<small>待接入</small></button><button className="music-button music-button-outline" disabled={state.importing || state.loading} onClick={() => input.current?.click()}><Plus size={17} />{state.importing ? "正在导入…" : "导入音乐"}</button></div></header>
+    <header className="music-header"><div className="music-brand"><span><Headphones size={22} /></span><strong>AI 音乐空间</strong><small>发现人工智能创作的声音</small></div><div className="music-header-actions"><button className="music-button music-button-outline" onClick={() => setCreationOpen(true)}><Sparkles size={16} />AI 创作<small>ACE-Step</small></button><button className="music-button music-button-outline" disabled={state.importing || state.loading} onClick={() => input.current?.click()}><Plus size={17} />{state.importing ? "正在导入…" : "导入音乐"}</button></div></header>
     <div className="music-body">
       <section className="music-hero"><div className="music-hero-copy"><span className="music-eyebrow">DISCOVER MUSIC MADE WITH AI</span><h1>灵感无界，<br />让 AI 为你发声<span>。</span></h1><p>搜寻创作者公开发布的 AI 歌曲，在线试听，或把喜欢的旋律收进曲库。</p><button className="music-button" onClick={() => { setTab("online"); requestAnimationFrame(() => document.getElementById("ai-music-search")?.focus()); }}><Sparkles size={16} />探索 AI 音乐</button><div className="music-hero-tags"><span>AI 创作</span><i /><span>可播放格式</span><i /><span>开放音源</span></div></div><div className={`music-record ${state.playing ? "is-spinning" : ""}`}><div className="music-record-label"><Music2 size={40} /><span>AI MUSIC</span><i /></div></div><span className="music-hero-note">NEW SOUNDS, NEW POSSIBILITIES.</span></section>
-      {creationOpen && <section className="music-creation" aria-label="AI 歌曲创作"><div className="music-creation-icon"><Sparkles size={24} /></div><div><span className="music-eyebrow">AI MUSIC STUDIO</span><h2>从一句灵感，到一首完整歌曲</h2><p>创作接口将在后续接入。服务已预留提示词、风格、情绪、歌词、时长及生成状态的数据结构，接入后即可生成并加入曲库。</p></div><button className="music-button" disabled={!MUSIC_CREATION_ENABLED}>创作歌曲 · 即将开放</button><button className="music-icon music-creation-close" aria-label="关闭 AI 创作介绍" onClick={() => setCreationOpen(false)}><X size={18} /></button></section>}
+      {creationOpen && <MusicCreationPanel onClose={() => setCreationOpen(false)} onCreated={track => { setCreationOpen(false); setTab("all"); state.play(track.id); }} />}
       <div className="music-library-layout"><section className="music-library">
         <div className="music-library-heading"><h2>{tab === "online" ? "AI 音乐发现" : "我的音乐"}{tab !== "online" && <small>{state.tracks.length}</small>}</h2>
           {tab !== "online" && <label className="music-search"><Search size={16} /><input placeholder="搜索曲库歌曲、歌手" aria-label="搜索歌曲、歌手" value={search} onChange={event => setSearch(event.target.value)} />{search && <button aria-label="清除搜索" onClick={() => setSearch("")}><X size={14} /></button>}</label>}

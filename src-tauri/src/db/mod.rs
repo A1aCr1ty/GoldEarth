@@ -820,6 +820,15 @@ pub fn apply_settings_patch(base: &AppSettings, patch: AppSettingsPatch) -> AppS
     if let Some(v) = patch.xianyu_cookie {
         next.xianyu_cookie = v;
     }
+    if let Some(v) = patch.minimax_api_key {
+        next.minimax_api_key = v;
+    }
+    if let Some(v) = patch.minimax_music_model {
+        next.minimax_music_model = v;
+    }
+    if let Some(v) = patch.ace_step_api_url {
+        next.ace_step_api_url = v;
+    }
     // 勾选列表原样收下，空数组要能传得进去；
     // 不认识的值由 normalized() 按平台清单收紧
     if let Some(v) = patch.explore_sources {
@@ -892,6 +901,9 @@ mod tests {
             xueqiu_cookie: Some("xq_a_token=abc123".into()),
             xiaohongshu_cookie: Some("web_session=xyz789".into()),
             xianyu_cookie: Some("cookie2=xy001".into()),
+            minimax_api_key: Some("sk-minimax-test".into()),
+            minimax_music_model: Some("MiniMax-M3.1-Flash".into()),
+            ace_step_api_url: Some("http://localhost:8002/".into()),
             explore_sources: Some(vec!["weibo".into(), "douyin".into()]),
             explore_auto_refresh: Some(false),
         }
@@ -920,6 +932,9 @@ mod tests {
             "不认识的平台要丢掉"
         );
         assert_eq!(next.explore_auto_refresh, Some(false));
+        assert_eq!(next.minimax_api_key, "sk-minimax-test");
+        assert_eq!(next.minimax_music_model, "MiniMax-M3.1-Flash");
+        assert_eq!(next.ace_step_api_url, "http://localhost:8002");
     }
 
     #[test]

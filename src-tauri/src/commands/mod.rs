@@ -12,6 +12,7 @@ pub mod market;
 pub mod macro_finance;
 pub mod music;
 pub mod music_catalog;
+pub mod music_creation;
 pub mod strategy;
 pub mod value_research;
 pub mod notes;

@@ -66,7 +66,7 @@ export const NAV_TREE: SidebarGroup[] = [
           { to: "/prices", label: "价格", icon: "tags", hint: "多品类商品价格追踪" },
           { to: "/housing", label: "房价趋势", icon: "building", hint: "二手房挂牌与成交趋势" },
           { to: "/cars", label: "汽车销量", icon: "car", hint: "车型月榜与车系报价" },
-          { to: "/metals", label: "金属价格", icon: "gem", hint: "金银铜铝锂等期货行情" },
+          { to: "/metals", label: "金属与期货", icon: "gem", hint: "金银、原油与指数期货夜盘" },
         ],
       },
       {

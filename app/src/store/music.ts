@@ -18,6 +18,7 @@ interface MusicState {
   initialize: () => Promise<void>;
   importFiles: (files: File[]) => Promise<void>;
   importOnline: (item: OnlineMusic) => Promise<void>;
+  importGenerated: (input: { title: string; blob: Blob; format?: string; duration?: number }) => Promise<MusicTrack>;
   play: (id: string) => void;
   toggle: () => void;
   next: (direction?: number, ended?: boolean) => void;
@@ -72,6 +73,24 @@ export const useMusic = create<MusicState>((set, get) => ({
         source: { name: musicProviderName(item), url: item.pageUrl, license: item.license } };
       await saveMusic([track]);
       set(state => ({ tracks: [...state.tracks, track] }));
+    } finally { set({ importing: false }); }
+  },
+  async importGenerated({ title, blob, format = "MP3", duration = 0 }) {
+    if (get().importing) throw new Error("已有文件正在导入，请稍后重试。");
+    set({ importing: true });
+    try {
+      await get().initialize();
+      const id = `acestep:${crypto.randomUUID()}`;
+      const name = title.trim().replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) || "AI 灵感歌曲";
+      const extension = format === "WAV" ? "wav" : "mp3";
+      const track: MusicTrack = {
+        id, title: name, artist: "ACE-Step 1.5", filename: `${name}.${extension}`, format,
+        size: blob.size, duration, favorite: false, blob, aiGenerated: true,
+        source: { name: "ACE-Step 1.5", url: "https://github.com/ace-step/ACE-Step-1.5", license: "本地开源模型生成；自动写词由 MiniMax M3 辅助完成" },
+      };
+      await saveMusic([track]);
+      set(state => ({ tracks: [...state.tracks, track], error: "" }));
+      return track;
     } finally { set({ importing: false }); }
   },
   play(id) { if (get().tracks.some(track => track.id === id)) set({ currentId: id, playing: true, error: "" }); },
