@@ -1,0 +1,609 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import "./VideoStudioPage.css";
+import { open as pickFile } from "@tauri-apps/plugin-dialog";
+import {
+  Trash2, Undo2, Mail, CalendarClock, Check, ChevronDown, CircleAlert, Clapperboard, CloudDownload, ExternalLink,
+  FileVideo, Film, FolderOpen, Image, LoaderCircle, Music2, Play, Search, Settings2, Sparkles, Upload, Pencil, RefreshCw,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { tauri } from "@/lib/tauri";
+import { errText } from "@/lib/errors";
+import { cn } from "@/lib/utils";
+import {
+  EditDraft, editDuration, editedPlan, toggleRemovedClip, quarkSync, videoThumbnail, usageByWork, filterLibrary, authorizeVideoMail, retryVideoMail, sendVideoMail, formatBytes, formatDuration, isSameLocalDay, jobStatusLabel, StockAsset,
+  VideoAsset, VideoConfig, VideoJob, VideoPlan, VideoSnapshot, videoMediaUrl, videoStudioConfigure, videoStudioGenerate,
+  videoStudioMarkPublished, videoStudioOpenOutput, videoStudioDeleteRecords, videoStudioReviewText, videoStudioRevise, videoStudioRegenerateCopy, videoStudioScan,
+  videoStudioStatus, videoStudioStockDownload, videoStudioStockSearch,
+} from "@/lib/videoStudio";
+const EMPTY_CONFIG: VideoConfig = {
+  sourceDir: "", ffmpegPath: "", visionAgentId: null, autoDaily: false, autoSelectAssets: true, autoManageAssets: false, assetPoolTarget: 500, publishTimes: ["10:00", "18:00"],
+  topic: "治愈系旅行、天空与沿途人文", durationSeconds: 28, bgmAssetId: null,
+};
+type StudioView = "works" | "assets" | "online" | "settings";
+const views = [
+  ["works", "作品与投递", Film],
+  ["assets", "素材库", FolderOpen],
+  ["online", "在线素材", CloudDownload],
+  ["settings", "创作设置", Settings2],
+] as const;
+const covers = new Map<string,string>();
+const pageSize = 18;
+function AssetCover({asset}:{asset:VideoAsset}) {
+  const key = [asset.id,asset.modified,asset.size].join("/");
+  const [src,setSrc]=useState(()=>covers.get(key));
+  useEffect(()=>{
+    if (src || asset.kind==="audio") return;
+    let active=true;
+    const timer=window.setTimeout(()=>{
+      void videoThumbnail(asset.id).then(url=>{
+        if (!active) return;
+        if(covers.size>=144) covers.delete(covers.keys().next().value!);
+        covers.set(key,url);
+        setSrc(url);
+      }).catch(()=>{ /* keep the type icon when the file is temporarily unavailable */ });
+    },180);
+    return ()=>{active=false;window.clearTimeout(timer);};
+  },[key,src,asset.kind,asset.id]);
+  const Icon=asset.kind==="audio"?Music2:asset.kind==="image"?Image:FileVideo;
+  return <span className="grid h-24 w-[72px] shrink-0 place-items-center overflow-hidden rounded-md bg-muted text-muted-foreground">
+    {src?<img className="h-full w-full object-cover" alt="" src={src}/>:<Icon className="h-5 w-5"/>}
+  </span>;
+}
+
+function JobCard({ job, drafts, names, busy, canMail, onRetry, onSendMail, onDelete, onUpload, onOpen, onCopy, onRegenerateCopy, onPublished, onRevise }: {
+  job: VideoJob;
+  drafts: Map<string,EditDraft>;
+  names: Map<string, string>;
+  busy: boolean;
+  canMail: boolean;
+  onRetry: () => void;
+  onSendMail: (job: VideoJob) => void;
+  onDelete: () => void;
+  onUpload: (path: string) => void;
+  onOpen: (path: string) => void;
+  onCopy: (job: VideoJob) => void;
+  onRegenerateCopy: (job: VideoJob) => void;
+  onPublished: (job: VideoJob) => void;
+  onRevise: (job: VideoJob, plan: VideoPlan) => Promise<boolean>;
+}) {
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [draft, setDraft] = useState<EditDraft | null>(()=>drafts.get(job.id) ?? null);
+  const revision = draft ? editedPlan(draft) : null;
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (draft) drafts.set(job.id, draft);
+    else drafts.delete(job.id);
+  }, [draft, drafts, job.id]);
+  const updateClip = (index: number, patch: Partial<VideoPlan["clips"][number]>) => {
+    setDraft(current => current ? { ...current, clips: current.clips.map((clip, i) => i === index ? { ...clip, ...patch } : clip) } : current);
+  };
+  return <article className="studio-work min-w-0 rounded-xl border bg-card p-4">
+    <div className={cn("studio-content",job.status==="ready" && "has-preview")}>
+      {job.status==="ready" && <div className="min-w-0">
+          {!job.outputPath ? <div className="mt-3 grid grid-cols-2 gap-2">
+            {job.producedClips.map((clip, index) => {
+              const filename = clip.path.split(/[\\/]/).pop() ?? `${index + 1}.mp4`;
+              return <figure key={`${clip.assetId}-${index}`} className="overflow-hidden rounded-lg bg-black">
+                {clip.kind === "video" ? <video className="aspect-[9/16] w-full object-contain" controls preload="metadata" playsInline src={videoMediaUrl(job, `clips/${filename}`)} /> : <img className="aspect-[9/16] w-full object-cover" src={videoMediaUrl(job, `clips/${filename}`)} alt={`片段 ${index + 1}`} />}
+                <figcaption className="bg-muted px-2 py-1.5 text-[11px] text-muted-foreground">片段 {index + 1} · {clip.duration.toFixed(1)} 秒</figcaption>
+              </figure>;
+            })}
+          </div> : <div className="studio-player">
+            <video key={job.outputPath} onError={() => setPreviewFailed(true)} onLoadedData={() => setPreviewFailed(false)} className="block h-full w-full object-contain" controls preload="metadata" playsInline poster={job.coverPath ? videoMediaUrl(job, "cover.jpg") : undefined} src={videoMediaUrl(job, "video.mp4")}>
+              你的 WebView 不支持视频播放，可点“查看文件”用系统播放器打开。
+            </video>
+          </div>}
+          {previewFailed && job.outputPath && <p role="alert" className="mt-2 text-xs text-amber-600">预览加载失败，请点击「查看文件」检查本地 MP4 是否存在，或用系统播放器打开。</p>}
+      </div>}
+      <div className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {job.status==="failed" ? <CircleAlert className="h-4 w-4 text-destructive"/> : job.status!=="ready" && <LoaderCircle className="h-4 w-4 animate-spin"/>}
+          <Badge variant={job.status === "failed" ? "destructive" : "secondary"}>{jobStatusLabel(job)}</Badge>
+          <span className="text-[11px] text-muted-foreground">{new Date(job.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+          {job.slotKey && <span className="text-[11px] text-muted-foreground">每日时段</span>}
+        </div>
+        <h3 className="break-words text-lg font-semibold leading-snug">{job.title}</h3>
+        {job.error && <p className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-destructive/5 p-3 text-xs leading-5 text-destructive">{job.error}</p>}
+        {job.status === "ready" && <>
+          <div className="space-y-3">
+            <p className="max-h-44 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-6">{job.description}</p>
+            <div className="flex flex-wrap gap-2 text-xs text-primary">{job.tags.map((tag,i) => <span key={i} className="break-all">#{tag.replace(/^#/,"")}</span>)}</div>
+            <p className="text-xs text-muted-foreground">{job.producedClips.length} 个镜头 · {formatDuration(job.producedClips.reduce((sum,c)=>sum+c.duration,0))} · 9:16 竖屏</p>
+          </div>
+          {job.mailState && <div className="space-y-1 rounded-lg bg-muted/50 p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2"><Mail className="h-4 w-4"/><strong>{{pending:"等待投递",sending:"正在发送",sent:"已交给邮件服务器",failed:"投递未确认"}[job.mailState]}</strong>{job.mailTo}</div>
+            {job.mailNote && <p className="leading-5 text-muted-foreground">{job.mailNote}</p>}
+            {job.mailState==="failed" && <Button size="sm" variant="outline" disabled={busy} onClick={onRetry}>重试投递</Button>}
+          </div>}
+          <div className="flex flex-wrap gap-2 border-t pt-4">
+            {job.outputPath && <Button size="sm" disabled={busy} title="打开小红书创作者页并定位成片，手动选择文件上传" onClick={() => onUpload(job.outputPath!)}><Upload className="h-3.5 w-3.5" />上传小红书</Button>}
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => onCopy(job)}>复制发布文案</Button>
+            <Button size="sm" variant="outline" disabled={busy || !job.plan || !!draft} title={draft ? "请先保存或取消剪辑单修改" : "仅重新生成标题、正文和标签"} onClick={() => onRegenerateCopy(job)}><RefreshCw className="h-3.5 w-3.5" />重新生成文案</Button>
+            {canMail && !job.mailState && <Button size="sm" variant="outline" disabled={busy} title="直接附加原始 final.mp4，不重新编码" onClick={() => onSendMail(job)}><Mail className="h-3.5 w-3.5" />发送原片邮件</Button>}
+          </div><div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={busy || !job.plan || !!job.recycledAssetIds?.length} title={job.recycledAssetIds?.length ? "已用原片已回收，可重新生成文案" : "修改剪辑单并重新导出"} onClick={() => { if (!draft && job.plan) setDraft(structuredClone(job.plan)); requestAnimationFrame(()=>editor.current?.scrollIntoView({block:"nearest"})); }}><Pencil className="h-3.5 w-3.5" />{job.recycledAssetIds?.length ? "原片已回收" : "继续修改"}</Button>
+            {job.outputPath && <Button size="sm" variant="ghost" onClick={() => onOpen(job.outputPath!)}><FolderOpen className="h-3.5 w-3.5" />查看文件</Button>}
+            {job.publishStatus !== "published" && <Button size="sm" variant="outline" disabled={busy} onClick={() => onPublished(job)}><Check className="h-3.5 w-3.5" />我已确认发布</Button>}
+            <Button size="sm" variant="ghost" onClick={() => setExpanded(!expanded)}><ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} />剪辑单</Button>
+          </div>
+        </>}
+        {job.publishMessage && <p className="mt-3 text-[11px] leading-5 text-muted-foreground">{job.publishMessage}</p>}
+        <div className="flex items-center justify-end border-t pt-2"><Button size="sm" variant="ghost" className="text-xs text-muted-foreground hover:text-destructive" disabled={busy} onClick={onDelete}>删除记录</Button></div>
+      </div>
+    </div>
+    <div className="min-w-0 break-words">
+        {draft && revision && <div ref={editor} className="mt-4 space-y-4 rounded-lg border bg-muted/20 p-4 text-xs">
+          <div><h4 className="font-semibold">修改剪辑单</h4><p className="mt-1 text-[11px] leading-5 text-muted-foreground">可移除多个镜头，重新导出后生效。素材原件和旧版成片都会保留。</p></div>
+          <label className="block space-y-1.5">标题<Input value={draft.title} maxLength={20} onChange={e => setDraft({ ...draft, title: e.target.value })} /></label>
+          <label className="block space-y-1.5">发布正文<textarea rows={4} className="w-full rounded-md border bg-background px-3 py-2 leading-5" value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} /></label>
+          <label className="block space-y-1.5">标签（空格分隔）<Input value={draft.tags.join(" ")} onChange={e => setDraft({ ...draft, tags: e.target.value.split(/\s+/).filter(Boolean) })} /></label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span role="status" className="font-medium">保留 {revision.clips.length} 个镜头 · 约 {editDuration(revision.clips).toFixed(1)} 秒 · 已移除 {draft.clips.length - revision.clips.length} 个</span>
+            {!!draft.removed?.length && <Button size="sm" variant="ghost" disabled={busy} onClick={()=>setDraft({...draft,removed:[]})}><Undo2 className="h-3.5 w-3.5"/>全部恢复</Button>}
+          </div>
+          <div className="space-y-2">{draft.clips.map((clip, index) => {
+            const removed = draft.removed?.includes(index) ?? false;
+            const original = job.producedClips[index];
+            const still = original?.kind === "image" || clip.stillAt != null;
+            const label = clip.stillAt != null ? "定格" : still ? "图片" : "视频";
+            const preview = original && videoMediaUrl(job, "clips/" + original.path.split(/[\/]/).pop());
+            const last = !removed && revision.clips.length === 1;
+            return <div key={index} className={cn("flex items-center gap-3 rounded-md border p-3",removed?"border-dashed bg-muted/40":"bg-background")}>
+              {preview && !removed && <div className="w-20 shrink-0 overflow-hidden rounded bg-black">
+                {still ? <img className="aspect-[9/16] w-full object-contain" loading="lazy" src={preview} alt={label+" "+(index+1)}/> :
+                  <video className="aspect-[9/16] w-full object-contain" controls muted playsInline preload="metadata" src={preview} aria-label={"视频 "+(index+1)}/>}
+              </div>}
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className={cn("font-medium",removed && "text-muted-foreground line-through")}>镜头 {index+1} · {label}</span>
+                  <Button size="sm" variant="ghost" className={removed?"text-primary":"text-destructive"} disabled={busy || last}
+                    aria-label={(removed?"恢复":"移除")+"镜头 "+(index+1)} title={last?"至少保留一个镜头":undefined}
+                    onClick={()=>setDraft(current=>current && toggleRemovedClip(current,index))}>
+                    {removed?<><Undo2 className="h-3.5 w-3.5"/>恢复</>:<><Trash2 className="h-3.5 w-3.5"/>移除</>}
+                  </Button>
+                </div>
+                <p className="truncate text-muted-foreground" title={names.get(clip.assetId)}>{removed && "已移除 · "}{names.get(clip.assetId) ?? clip.assetId}</p>
+                {!removed && (still ? <label className="block">停留时长（秒）<Input type="number" min={1} max={8} step={0.1} value={clip.endSeconds} onChange={e=>updateClip(index,{startSeconds:0,endSeconds:Number(e.target.value)})} onBlur={()=>updateClip(index,{endSeconds:Math.max(1,Math.min(8,clip.endSeconds))})}/></label> :
+                  <div className="grid grid-cols-2 gap-2"><label>开始（秒）<Input type="number" min={0} step={0.1} value={clip.startSeconds} onChange={e => updateClip(index, { startSeconds: Number(e.target.value) })} /></label><label>结束（秒）<Input type="number" min={0.1} step={0.1} value={clip.endSeconds} onChange={e => updateClip(index, { endSeconds: Number(e.target.value) })} /></label></div>)}
+                {last && <p className="text-muted-foreground">至少保留一个镜头</p>}
+              </div>
+            </div>;
+          })}</div>
+          <div className="flex flex-wrap items-center gap-2"><Button size="sm" disabled={busy || !revision.clips.length} onClick={() => { void onRevise(job, revision).then(ok => { if (ok) setDraft(null); }); }}><RefreshCw className="h-3.5 w-3.5" />重新导出成片</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => setDraft(null)}>取消修改</Button><span className="text-muted-foreground">{revision.clips.length} 个镜头 · 约 {editDuration(revision.clips).toFixed(1)} 秒</span></div>
+        </div>}
+        {expanded && job.plan && <div className="mt-4 space-y-2 rounded-lg bg-muted/30 p-3 text-xs">
+          {job.plan.clips.map((clip, index) => <div key={`${clip.assetId}-${index}`} className="flex gap-2 leading-5"><span className="font-mono text-muted-foreground">{String(index + 1).padStart(2, "0")}</span><span className="min-w-0 flex-1 truncate">{clip.stillAt != null ? "定格 · " : ""}{names.get(clip.assetId) ?? clip.assetId}</span><span className="shrink-0 text-muted-foreground">{clip.startSeconds.toFixed(1)}–{clip.endSeconds.toFixed(1)}s</span></div>)}
+          {job.plan.visualReview && <p className="whitespace-pre-wrap leading-5">画面分析 · {job.plan.visualReview}</p>}
+          {job.plan.bgmReason && <p className="border-t pt-2 leading-5 text-muted-foreground">BGM：{job.plan.bgmReason}</p>}
+          {!!job.plan.searchQueries.length && <p className="leading-5 text-muted-foreground">建议补充素材：{job.plan.searchQueries.join(" / ")}</p>}
+        </div>}
+      </div>
+  </article>;
+}
+export default function VideoStudioPage() {
+  const [mailCode,setMailCode] = useState("");
+  const persisted = useRef<VideoConfig | null>(null);
+  const [directors, setDirectors] = useState<import("@/types").Agent[]>([]);
+  const [snapshot, setSnapshot] = useState<VideoSnapshot | null>(null);
+  const [config, setConfig] = useState<VideoConfig>(EMPTY_CONFIG);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [view,setView] = useState<StudioView>("works");
+  const drafts = useRef(new Map<string,EditDraft>());
+  const [activeId,setActiveId] = useState<string | null>(null);
+  const [assetQuery,setAssetQuery] = useState("");
+  const [page,setPage]=useState(0);
+  const [scope,setScope]=useState("all");
+  const [sort,setSort]=useState("latest");
+  const [kind,setKind] = useState("all");
+  useEffect(()=>setPage(0),[scope,kind,sort,assetQuery]);
+  const scrollArea = useRef<HTMLDivElement>(null);
+  function navigate(next:StudioView) {
+    setMailCode("");
+    setView(next);
+    scrollArea.current?.scrollTo(0,0);
+  }
+  const [action, setAction] = useState("load");
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [query, setQuery] = useState("sky landscape travel");
+  const [stock, setStock] = useState<StockAsset[]>([]);
+  const [stockSearched, setStockSearched] = useState(false);
+  async function load(silent = true) {
+    if (!silent) setAction("load");
+    try {
+      const data = await videoStudioStatus();
+      setSnapshot(data);
+      setSelected(ids=>{
+        const valid=ids.filter(id=>data.assets.some(a=>a.id===id && a.kind!=="audio"));
+        return ids.length===valid.length ? ids : valid;
+      });
+      const previous = persisted.current;
+      persisted.current = data.config;
+      setConfig(current => !silent || !previous || JSON.stringify(previous) === JSON.stringify(current) ? data.config : current);
+    } catch (e) { setError(errText(e)); }
+    finally { if (!silent) setAction(""); }
+  }
+  useEffect(() => {
+    void tauri.listAgents().then(items => setDirectors(items.filter(a => a.enabled && a.kind === "kimi"))).catch(e => setError(errText(e)));
+    void load(false);
+    const timer = window.setInterval(() => void load(true), 4000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const assets = useMemo(() => snapshot?.assets ?? [], [snapshot]);
+  const jobs = useMemo(() => snapshot?.jobs ?? [], [snapshot]);
+  const names = useMemo(() => new Map(assets.map(asset => [asset.id, asset.name])), [assets]);
+  const visuals = assets.filter(asset => asset.kind !== "audio");
+  const today = jobs.filter(job => isSameLocalDay(job.createdAt) && job.status === "ready").length;
+  function apply(data: VideoSnapshot) {
+    persisted.current = data.config;
+    setSnapshot(data);
+    setConfig(data.config);
+    setSelected(current => current.filter(id => data.assets.some(asset => asset.id === id && asset.kind !== "audio")));
+  }
+  async function save(patch: Partial<VideoConfig> = {}) {
+    setAction("config"); setError(""); setMessage("");
+    try {
+      const data = await videoStudioConfigure({ ...config, ...patch });
+      apply(data);
+      setMessage("创作设置已保存");
+    } catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+  async function authorizeMail() {
+    const address = config.mailAddress?.trim().toLowerCase();
+    if (!address || !mailCode.trim()) return;
+    setAction("authorize"); setError(""); setMessage("");
+    try {
+      await authorizeVideoMail(address,mailCode.trim());
+      const data = await videoStudioConfigure({...config,mailAddress:address,mailEnabled:true});
+      apply(data);
+      setMessage("授权已验证，定时成片将发送到 "+address);
+    } catch(e) { setError(errText(e)); }
+    finally { setMailCode("");setAction(""); }
+  }
+
+  async function retryMail(job:VideoJob) {
+    if (!window.confirm("请先确认未收到这条成片。重新发送至 "+job.mailTo+"？")) return;
+    setAction("retry-mail"); setError(""); setMessage("");
+    try {
+      const result = await retryVideoMail(job.id);
+      await load(true);
+      if (result.mailState === "sent") setMessage("原画质成片已交给邮件服务器");
+      else setError(result.mailNote ?? "投递未确认，请核对收件箱");
+    }
+    catch(e) {setError(errText(e));}
+    finally {setAction("");}
+  }
+
+  async function sendMail(job: VideoJob) {
+    setAction(`send-mail:${job.id}`); setError(""); setMessage("");
+    try {
+      const result = await sendVideoMail(job.id);
+      await load(true);
+      if (result.mailState === "sent") setMessage("原画质成片已交给邮件服务器，请查收 " + (result.mailTo ?? config.mailAddress));
+      else setError(result.mailNote ?? "投递未确认，请核对收件箱");
+    } catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+
+  async function chooseMusic() {
+    try {
+      const path = await pickFile({ multiple: false, title: "选择已获授权的音乐文件", filters: [{name:"音频",extensions:["mp3","m4a","flac","wav","aac","ogg","opus"]}] });
+      if (!path || Array.isArray(path)) return;
+      setAction("music"); setError(""); setMessage("");
+      const data = await videoStudioConfigure({...config, musicFile:path, bgmAssetId:"picked-audio"});
+      if (!data.assets.some(a => a.kind === "audio" && a.id === data.config.bgmAssetId)) {
+        apply(await videoStudioConfigure(config));
+        throw new Error("无法读取这份音频，请选择可独立播放、已获授权的文件。");
+      }
+      apply(data);
+      setMessage("已选用本地音乐并保存设置，请保留源文件。");
+    } catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+  async function chooseSource() {
+    try {
+      const selected = await pickFile({ directory: true, multiple: false, title: "选择夸克同步/下载文件夹" });
+      if (!selected || Array.isArray(selected)) return;
+      await save({ sourceDir: selected });
+    } catch (e) { setError(errText(e)); }
+  }
+  async function chooseExecutable(field: "ffmpegPath", title: string) {
+    try {
+      const selected = await pickFile({ multiple: false, title, filters: [{ name: "可执行文件", extensions: ["exe"] }] });
+      if (!selected || Array.isArray(selected)) return;
+      await save({ [field]: selected });
+    } catch (e) { setError(errText(e)); }
+  }
+  async function scan() {
+    setAction("scan"); setError(""); setMessage("");
+    try { apply(await videoStudioScan()); setMessage("已刷新本地素材索引，本次扫描未访问夸克云端"); }
+    catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+  async function deleteRecords(id: string | null) {
+    if (!window.confirm((id ? "删除这条作品记录？" : "清空全部作品与发布记录？") + " 待发邮件将取消，原素材、成片文件和平台内容都会保留。")) return;
+    setAction("delete"); setError(""); setMessage("");
+    try {
+      await videoStudioDeleteRecords(id);
+      if(id) drafts.current.delete(id); else drafts.current.clear();
+      await load(true);
+      setMessage(id ? "记录已删除，文件已保留" : "作品记录已清空，文件已保留");
+    } catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+  async function generate() {
+    setAction("generate"); setError(""); setMessage("");
+    try {
+      if (!config.sourceDir) { navigate("settings"); throw new Error("请先选择夸克素材目录"); }
+      const data = JSON.stringify(config) === JSON.stringify(persisted.current) ? await videoStudioScan() : await videoStudioConfigure(config);
+      apply(data);
+      if (!data.ffmpegReady) { navigate("settings"); throw new Error("请在创作设置中配置 FFmpeg"); }
+      if (!data.assets.some(a => a.kind !== "audio")) throw new Error("目录里没有可用画面，请检查同步状态和 ffprobe");
+      const validSelection=selected.filter(id=>data.assets.some(a=>a.id===id && a.kind!=="audio"));
+      if(!config.autoSelectAssets && (!validSelection.length || validSelection.length!==selected.length)){
+        navigate("assets");
+        throw new Error("手动选材为空或已变化，请检查勾选后再制作。");
+      }
+      const created = await videoStudioGenerate({ assetIds: validSelection });
+      setActiveId(created.id);
+      navigate("works");
+      setMessage("");
+      await load(true);
+    } catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+  async function searchStock() {
+    setAction("stock"); setError(""); setStockSearched(true);
+    try { setStock(await videoStudioStockSearch(query.trim())); }
+    catch (e) { setError(errText(e)); setStock([]); }
+    finally { setAction(""); }
+  }
+  async function download(pageId: number) {
+    setAction(`download:${pageId}`); setError(""); setMessage("");
+    try { apply(await videoStudioStockDownload(pageId)); setMessage("公开授权素材已下载到本地素材目录的 _online 子目录"); }
+    catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+  async function openUpload(path: string) {
+    setAction("open-upload"); setError(""); setMessage("");
+    try {
+      await videoStudioOpenOutput(path);
+      await tauri.openReader("https://creator.xiaohongshu.com/publish/publish", "小红书创作服务平台 · 上传视频");
+      setMessage("已打开创作者页和成片目录。请选择对应 MP4，核对文案、授权和 AI 内容标识后自行发布。");
+    } catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+  async function openOutput(path: string) {
+    try { await videoStudioOpenOutput(path); } catch (e) { setError(errText(e)); }
+  }
+  async function publish(job: VideoJob) {
+    setAction(`publish:${job.id}`); setError(""); setMessage("");
+    try {
+      await navigator.clipboard.writeText(await videoStudioReviewText(job.id));
+      setMessage("已复制标题、正文和标签，请核对署名及 AI 内容标识后手动上传。");
+    } catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+  async function regenerateCopy(job: VideoJob) {
+    setAction(`copy:${job.id}`); setError(""); setMessage("");
+    try {
+      await videoStudioRegenerateCopy(job.id);
+      drafts.current.delete(job.id);
+      await load(true);
+      setMessage("文案已重新生成，视频文件和镜头顺序未改动");
+    } catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+  async function revise(job: VideoJob, plan: VideoPlan) {
+    setAction(`revise:${job.id}`); setError(""); setMessage("");
+    try {
+      await videoStudioRevise(job.id, plan);
+      await load(true);
+      setMessage("修改版完整成片已重新导出，预览已更新。确认后再上传到小红书。");
+      return true;
+    } catch (e) { setError(errText(e)); return false; }
+    finally { setAction(""); }
+  }
+  async function markPublished(job: VideoJob) {
+    if (!window.confirm("请确认你已在小红书创作者页检查并点击发布。这里只记录本地状态，无法核验平台结果。")) return;
+    setAction(`published:${job.id}`); setError("");
+    try { await videoStudioMarkPublished(job.id); await load(true); setMessage("已记录你的发布确认"); }
+    catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+  const verified=!!snapshot?.mailAuthorized && snapshot.config.mailAddress===config.mailAddress;
+  const busy = !!action || !!snapshot?.running;
+  const job = jobs.find(j=>j.id===activeId) ?? jobs[0];
+  const usage=useMemo(()=>usageByWork(jobs),[jobs]);
+  const filtered=filterLibrary(assets,usage,selected,{kind,query:assetQuery,scope,sort});
+  const pageCount=Math.max(1,Math.ceil(filtered.length/pageSize));
+  const currentPage=Math.min(page,pageCount-1);
+  const visible=filtered.slice(currentPage*pageSize,(currentPage+1)*pageSize);
+  const uniqueVisuals=visuals.filter(a=>!a.duplicateOf);
+  const fresh=uniqueVisuals.filter(a=>!usage.has(a.id)).length;
+  function movePage(next:number){
+    setPage(next);
+    scrollArea.current?.scrollTo(0,0);
+  }
+  const music=assets.find(a=>a.id===config.bgmAssetId)?.name ?? "山间微光";
+  const engine=directors.find(a=>a.id===config.visionAgentId)?.name;
+
+  return <div className="studio-shell flex h-full min-w-0 flex-col overflow-hidden">
+    <header className="shrink-0 border-b bg-card px-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+        <div className="flex items-center gap-3">
+          <span className="rounded-xl bg-primary/10 p-2 text-primary"><Clapperboard className="h-5 w-5"/></span>
+          <div><h1 className="text-lg font-semibold">视频创作</h1><p className="flex items-center gap-1.5 text-xs text-muted-foreground"><CalendarClock className="h-3 w-3"/>{config.autoDaily ? config.publishTimes.join(" / ")+" 自动制作" : "手动制作"} · 今日已完成 {today} 条</p></div>
+        </div>
+      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy || !config.sourceDir} onClick={() => void scan()}><Search className="h-3.5 w-3.5" />{action === "scan" ? "扫描中…" : "扫描素材"}</Button><Button size="sm" disabled={busy} onClick={() => void generate()}><Sparkles className="h-3.5 w-3.5" />{action === "generate" ? "准备素材中…" : snapshot?.running ? "正在制作" : "立即制作一条"}</Button></div>
+      </div>
+      <nav aria-label="创作工作区" className="flex gap-5 overflow-x-auto">
+        {views.map(([id,name,Icon])=><button key={id} type="button" aria-current={view===id?"page":undefined} onClick={()=>navigate(id)} className={cn("flex shrink-0 items-center gap-1.5 border-b-2 px-1 py-3 text-sm font-medium",view===id?"border-primary text-primary":"border-transparent text-muted-foreground hover:text-foreground")}><Icon className="h-4 w-4"/>{name}{(id==="works" || id==="assets") && <span className="rounded-md bg-muted px-1.5 text-xs tabular-nums">{id==="works"?jobs.length:assets.length}</span>}</button>)}
+      </nav>
+    </header>
+    <div ref={scrollArea} className="min-w-0 flex-1 overflow-y-auto bg-muted/20">
+      <div className="mx-auto max-w-[1560px] space-y-4 p-4 lg:p-5">
+      {error && <div role="alert" className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs leading-5 text-destructive">{error}</div>}
+      {message && <div role="status" className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-xs leading-5 text-primary">{message}</div>}
+      {action === "load" && <div className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground"><LoaderCircle className="mx-auto mb-3 h-6 w-6 animate-spin" />读取视频工作台…</div>}
+      {view==="settings" && <section className="space-y-3 rounded-xl border bg-card p-5 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 font-semibold"><Mail className="h-4 w-4 text-primary"/>定时成片投递</h2>
+          <Badge variant="secondary">{verified?"应用密码已保存":"待验证 Gmail"}</Badge>
+        </div>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={!!config.mailEnabled} onChange={e=>setConfig({...config,mailEnabled:e.target.checked})}/>每条定时作品剪辑完成后自动发送 MP4</label>
+        <div className="grid min-w-0 gap-3 md:grid-cols-2">
+          <label className="space-y-1 text-xs">Gmail（自发自收）<Input type="email" value={config.mailAddress ?? ""} placeholder="你的 Gmail 地址" onChange={e=>{setMailCode("");setConfig({...config,mailAddress:e.target.value});}}/></label>
+          <label className="space-y-1 text-xs">应用专用密码<Input type="password" autoComplete="new-password" placeholder="16 位应用密码，可带空格" value={mailCode} onChange={e=>setMailCode(e.target.value)}/></label>
+        </div>
+        <p className="text-xs leading-5 text-muted-foreground">先在 Google 账号中开启两步验证，再创建 16 位应用专用密码（不要填写 Gmail 登录密码）。验证成功后存入 Windows 凭据管理器。定时作品自动发送，也可在作品卡片手动发送。邮件始终附加原始 final.mp4，不重新编码或降低分辨率；超大附件能否接收以 Gmail 服务器限制为准。</p>
+        <Button size="sm" disabled={busy || !mailCode.trim() || !config.mailAddress?.trim()} onClick={()=>void authorizeMail()}>{action==="authorize"?"验证中…":"验证并启用投递"}</Button>
+      </section>}
+      {view==="settings" && <section className="space-y-5 rounded-xl border bg-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">素材与工具</h2><button className="flex items-center gap-1 text-xs text-primary" onClick={()=>snapshot && void tauri.openReader(snapshot.referenceUrl,"参考作品")}>{snapshot?.referenceName}<ExternalLink className="h-3 w-3"/></button></div>
+        <div className="grid gap-4 xl:grid-cols-2">
+          <label className="space-y-2 text-xs font-medium">夸克同步 / 下载文件夹<div className="flex gap-2"><Input value={config.sourceDir} onChange={e => setConfig({ ...config, sourceDir: e.target.value })} placeholder="例如 D:\\Quark\\旅行素材" /><Button type="button" variant="outline" onClick={() => void chooseSource()}><FolderOpen className="h-4 w-4" /></Button></div></label>
+          <label className="space-y-2 text-xs font-medium">夸克分享链接<Input value={config.quarkShare ?? ""} placeholder="https://pan.quark.cn/s/…" onChange={e=>setConfig({...config,quarkShare:e.target.value.trim()})}/><span className="block text-xs text-muted-foreground">保存后每 30 分钟分批检查所有子目录。清空并保存可停用。仅下载照片和视频至 _Quark。</span></label>
+          <label className="space-y-2 text-xs font-medium">FFmpeg 可执行文件<div className="flex gap-2"><Input value={config.ffmpegPath} onChange={e => setConfig({ ...config, ffmpegPath: e.target.value })} placeholder="留空自动查找 PATH，或选择 ffmpeg.exe" /><Button type="button" variant="outline" onClick={() => void chooseExecutable("ffmpegPath", "选择 ffmpeg.exe")}><FolderOpen className="h-4 w-4" /></Button></div><span className={cn("block text-[11px]", snapshot?.ffmpegReady ? "text-emerald-600" : "text-amber-600")}>{snapshot?.ffmpegReady ? snapshot.ffmpegVersion : "未检测到 FFmpeg；请配置 FFmpeg 和 ffprobe。"}</span></label>
+        </div>
+        <h3 className="border-t pt-4 text-sm font-semibold">排程与成片</h3>        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <label className="space-y-2 text-xs font-medium">第一条（北京时间）<Input type="time" value={config.publishTimes[0]} onChange={e => setConfig({ ...config, publishTimes: [e.target.value, config.publishTimes[1]] })} /></label>
+          <label className="space-y-2 text-xs font-medium">第二条（北京时间）<Input type="time" value={config.publishTimes[1]} onChange={e => setConfig({ ...config, publishTimes: [config.publishTimes[0], e.target.value] })} /></label>
+          <label className="space-y-2 text-xs font-medium">目标时长<select className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={config.durationSeconds} onChange={e => setConfig({ ...config, durationSeconds: Number(e.target.value) })}>{[12, 15, 20, 28, 35, 45, 60].map(value => <option key={value} value={value}>约 {value} 秒</option>)}</select></label>
+          <label className="space-y-2 text-xs font-medium">连续 BGM（授权音频）<select className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={config.bgmAssetId ?? ""} onChange={e => setConfig({ ...config, bgmAssetId: e.target.value || null })}><option value="">内置原创 · 山间微光</option>{assets.filter(asset => asset.kind === "audio").map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {formatDuration(asset.duration)}</option>)}</select><span className="block text-[11px] text-muted-foreground">音乐连续播放，片尾淡出。自动制作时长受音乐和可用镜头长度限制。</span></label>
+        </div>
+        <label className="block space-y-2 text-xs font-medium">镜头分析与构图
+          <select value={config.visionAgentId ?? ""} onChange={e => setConfig({...config, visionAgentId:e.target.value || null})} className="h-9 w-full rounded-md border bg-background px-3">
+            <option value="">仅本地分析</option>
+            {directors.map(a => <option key={a.id} value={a.id}>{a.name} · Kimi</option>)}
+          </select>
+          <span className="block text-muted-foreground">启用后，每次制作会将候选镜头缩略图和主题发给所选 Kimi 服务，分析人物动作、景观、主体位置和叙事顺序。失败时自动使用本地方案。应用运行时约每分钟扫描本地文件夹。扫描只更新索引，不下载云端文件，也不会删除原片或历史成片。</span>
+        </label>
+        <div className="space-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2"><strong>汽水音乐</strong>
+            <Button size="sm" variant="outline" onClick={() => void tauri.openReader("https://qishui.douyin.com/", "汽水音乐官网")}>官方下载入口 ↗</Button>
+            <Button size="sm" disabled={busy || !config.sourceDir} onClick={() => void chooseMusic()}>选择已下载音频</Button>
+          </div>
+          <p className="text-muted-foreground">参考 @KK.Dai 的作品标注。请在汽水音乐确认曲目和使用权限，再选择可独立播放的授权音频，平台离线缓存无法直接剪辑。</p>
+          <div className="flex flex-wrap gap-2">{[
+            ["空白","https://m.douyin.com/qishui/playlist/7455831981646776358"],
+            ["心里人梦里见","https://m.douyin.com/qishui/playlist/7480828974420084736"],
+            ["Cry For Me","https://www.douyin.com/video/7460819861669825826"]
+          ].map(([song,url]) => {
+            const match=assets.find(a => a.kind==="audio" && a.name.toLowerCase().includes(song.toLowerCase()));
+            return <div key={song} className="flex items-center gap-1"><Button size="sm" variant="outline" onClick={() => void tauri.openReader(url, song)}>{song} ↗</Button>
+              {match && <Button size="sm" onClick={()=>setConfig({...config,bgmAssetId:match.id})}>选用本地版</Button>}</div>
+          })}</div>
+        </div>
+        <label className="flex items-start gap-3 rounded-lg border p-3"><input type="checkbox" className="mt-1 accent-primary" checked={config.autoSelectAssets} onChange={e => setConfig({ ...config, autoSelectAssets: e.target.checked })} /><span><span className="block text-xs font-medium">自动选择素材</span><span className="mt-1 block text-[11px] leading-5 text-muted-foreground">优先使用照片，照片不足时从视频定格取景。相邻照片叠化 0.4 秒，动态镜头约 1–1.8 秒；关闭后才使用手动勾选。</span></span></label>
+        <div className="grid gap-3 rounded-lg border p-3 lg:grid-cols-[1fr_180px]">
+          <label className="flex items-start gap-3"><input type="checkbox" className="mt-1 accent-primary" checked={config.autoManageAssets} onChange={e => setConfig({ ...config, autoManageAssets: e.target.checked })} /><span><span className="block text-xs font-medium">自定义自动选片范围</span><span className="mt-1 block text-[11px] leading-5 text-muted-foreground">在优先级最高的画面中轮换抽取最多 36 份做分析。完整索引仍可搜索、手动选片和重新剪辑。</span></span></label>
+          <label className="space-y-2 text-xs font-medium">候选范围（份）<Input type="number" min={50} max={500} step={50} disabled={!config.autoManageAssets} value={config.assetPoolTarget} onChange={e => setConfig({ ...config, assetPoolTarget: Number(e.target.value) || 50 })} /><span className="block text-[11px] leading-5 text-muted-foreground">50–500，默认 500</span></label>
+        </div>
+        <label className="flex items-start gap-3 rounded-lg border p-3"><input type="checkbox" className="mt-1 accent-primary" checked={config.autoDaily} onChange={e => setConfig({ ...config, autoDaily: e.target.checked })} /><span><span className="block text-xs font-medium">每天自动制作两条</span><span className="mt-1 block text-[11px] leading-5 text-muted-foreground">保存后生效；每个时段每天最多制作一次，完成后等待人工审核。</span></span></label>
+        <label className="block space-y-2 text-xs font-medium">默认选题<Input value={config.topic} maxLength={120} onChange={e => setConfig({ ...config, topic: e.target.value })} /></label>
+        <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t bg-card py-3"><Button size="sm" disabled={!!action} onClick={() => void save()}>{action === "config" ? "保存中…" : "保存创作设置"}</Button><span className="text-[11px] text-muted-foreground">成片仅保存到本机，请自行审核上传。</span></div>
+      </section>}
+      {view==="assets" && <>
+        <section className="min-w-0 space-y-4 rounded-xl border bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div><h2 className="font-semibold">夸克素材库</h2><p className="mt-1 break-all text-xs text-muted-foreground">{config.sourceDir || "尚未选择目录"}</p></div>
+            <Button size="sm" variant="outline" disabled={busy} onClick={()=>void save({autoSelectAssets:!config.autoSelectAssets})}>{config.autoSelectAssets?"切换为手动选材":"恢复自动选材"}</Button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            {[
+              ["all","已索引",assets.length+" 项 · "+formatBytes(assets.reduce((n,a)=>n+a.size,0))],
+              ["fresh","未用画面",fresh+" 份"],
+              ["used","已用画面",visuals.filter(a=>usage.has(a.id)).length+" 份"],
+              ["copies","重复副本",(visuals.length-uniqueVisuals.length)+" 份"]
+            ].map(([key,label,num])=><button key={key} aria-pressed={scope===key} className={cn("min-w-0 rounded-lg border p-3 text-left",scope===key?"border-primary/40 bg-primary/5":"hover:bg-muted")} onClick={()=>{setScope(key);setKind("all");setAssetQuery("");}}>
+              <span className="text-xs text-muted-foreground">{label}</span><span className="mt-1 block text-sm font-semibold tabular-nums">{num}</span>
+            </button>)}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input className="min-w-36 flex-1" placeholder="搜索文件名或文件夹" aria-label="搜索本地素材" value={assetQuery} onChange={e=>setAssetQuery(e.target.value)}/>
+            {[["all","全部"],["image","照片"],["video","视频"],["audio","音频"]].map(([id,name])=><Button key={id} size="sm" variant={id===kind?"secondary":"ghost"} aria-pressed={id===kind} onClick={()=>setKind(id)}>{name}</Button>)}
+            <select className="h-9 rounded-md border bg-background px-2 text-xs" aria-label="素材状态" value={scope} onChange={e=>setScope(e.target.value)}>
+              <option value="all">全部状态</option><option value="fresh">未用画面</option><option value="used">已用画面</option><option value="copies">重复副本</option><option value="hd">短边 ≥ 1080</option><option value="selected">已勾选</option>
+            </select>
+            <select className="h-9 rounded-md border bg-background px-2 text-xs" aria-label="排序" value={sort} onChange={e=>setSort(e.target.value)}>
+              <option value="latest">最近修改</option><option value="usage">使用少优先</option><option value="duration">时长优先</option><option value="size">体积优先</option>
+            </select>
+          </div>
+          {snapshot?.config.quarkShare && <div className="space-y-2 rounded-lg border p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2"><strong className="mr-auto">夸克云端 · 全部子目录</strong>
+            {[true,false].map(login=><Button key={String(login)} variant="outline" size="sm" disabled={!!action} onClick={()=>void quarkSync(login).then(()=>load()).catch(e=>setError(errText(e)))}>{login?"登录夸克":"检查更新"}</Button>)}</div>
+            <p role="status">{snapshot.quarkStatus || "等待检查"}</p>
+            <p className="text-muted-foreground">未用画面不足 150 份时，每轮补充最多 12 份、共 512 MiB。视频需登录，请保持夸克窗口打开。下载完成后本地扫描自动入库。</p>
+          </div>}
+          <p className="text-xs leading-5 text-muted-foreground">{snapshot?.syncStatus} · 按保留的已完成作品统计，重复文件保留原件。约每分钟刷新。</p>
+          {!config.autoSelectAssets && <div className="flex flex-wrap items-center gap-2 text-xs">
+            <strong>已选 {selected.length} / 36</strong>
+            <Button size="sm" variant="outline" onClick={()=>setSelected(ids=>Array.from(new Set([...ids,...visible.filter(a=>a.kind!=="audio" && !a.duplicateOf).map(a=>a.id)])).slice(0,36))}>选择本页非重复画面</Button>
+            <Button size="sm" variant="ghost" onClick={()=>setSelected([])}>清空勾选</Button>
+          </div>}
+          {!config.sourceDir && <Button variant="outline" onClick={()=>navigate("settings")}>配置素材目录</Button>}
+          {config.sourceDir && !filtered.length && <p className="py-8 text-center text-sm text-muted-foreground">{assets.length?"没有符合条件的素材":"等待扫描，检查本地素材目录与 FFmpeg 设置"}</p>}
+          <div className="studio-assets grid gap-2">
+            {visible.map(asset => <label key={asset.id} title={asset.path} className={cn("flex min-w-0 items-center gap-3 rounded-lg border p-2 text-xs",!config.autoSelectAssets && asset.kind!=="audio" && "cursor-pointer hover:border-primary/40",selected.includes(asset.id) && !config.autoSelectAssets && "border-primary bg-primary/5")}>
+              {!config.autoSelectAssets && asset.kind!=="audio" && <input type="checkbox" aria-label={asset.name} className="accent-primary" disabled={selected.length>=36 && !selected.includes(asset.id)} checked={selected.includes(asset.id)} onChange={e=>{const checked=e.target.checked;setSelected(ids=>checked?[...ids,asset.id]:ids.filter(id=>id!==asset.id));}}/>}
+              <AssetCover key={asset.modified+asset.size} asset={asset}/>
+              <span className="min-w-0 flex-1 space-y-1">
+                <span className="line-clamp-2 break-all font-medium">{asset.name}</span>
+                <span className="block text-muted-foreground">{asset.width && asset.height ? asset.width+" × "+asset.height : "音频"} · {formatBytes(asset.size)}{asset.duration ? " · "+formatDuration(asset.duration):""}</span>
+                <span className="block truncate text-muted-foreground">{asset.modified.slice(0,10)} · {asset.source}{asset.license && " / "+asset.license}</span>
+                {asset.kind!=="audio" && <span className={cn("block truncate",asset.duplicateOf?"text-amber-600":usage.has(asset.id)?"text-muted-foreground":"text-emerald-600")}>{asset.duplicateOf?"重复于 "+names.get(asset.duplicateOf):usage.has(asset.id)?"已用于 "+usage.get(asset.id)+" 条作品":"尚未使用"}</span>}
+              </span>
+            </label>)}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>共 {filtered.length} 项 · 第 {currentPage+1} / {pageCount} 页</span>
+            <div className="flex gap-2"><Button size="sm" variant="outline" disabled={!currentPage} onClick={()=>movePage(currentPage-1)}>上一页</Button><Button size="sm" variant="outline" disabled={currentPage+1>=pageCount} onClick={()=>movePage(currentPage+1)}>下一页</Button></div>
+          </div>
+        </section>
+      </>}
+      {view==="works" && <>
+        <button className="flex w-full flex-wrap items-center gap-2 rounded-lg border bg-card px-4 py-3 text-left text-xs" onClick={()=>navigate("settings")}>
+          <Mail className="h-4 w-4 text-primary"/>
+          {config.mailEnabled ? (verified ? "完成即发至 "+config.mailAddress : "邮箱待授权 · 点击设置") : "邮件投递未启用"}
+          <span className="ml-auto text-muted-foreground">{snapshot?.syncStatus}</span>
+        </button>
+        <button className="studio-summary w-full rounded-xl border bg-card text-left hover:border-primary/50" onClick={()=>navigate("settings")}>
+          {[
+            ["创作主题",config.topic],["目标时长",config.durationSeconds+" 秒"],
+            ["镜头分析",config.visionAgentId ? "Kimi · "+(engine || "视频") : "本地分析"],["背景音乐",music]
+          ].map(([label,value])=><span key={label} className="min-w-0"><span className="text-xs text-muted-foreground">{label}</span><span className="mt-1 block truncate text-sm font-medium" title={value}>{value}</span></span>)}
+        </button>
+        {!job && action!=="load" && <section className="rounded-xl border border-dashed bg-card px-4 py-16 text-center">
+          <Clapperboard className="mx-auto mb-4 h-9 w-9 text-primary"/>
+          <h2 className="font-medium">{visuals.length?"准备好制作第一条视频了":"先添加本地素材"}</h2>
+          <p className="my-3 text-sm text-muted-foreground">{visuals.length?"已找到 "+visuals.length+" 份画面素材，点击右上角「立即制作一条」。":"选择夸克同步或下载到本机的文件夹。"}</p>
+          <Button variant="outline" onClick={()=>navigate(visuals.length?"assets":"settings")}>{visuals.length?"查看素材":"配置素材目录"}</Button>
+        </section>}
+        {job && <div className="studio-layout">
+          <JobCard onRetry={()=>void retryMail(job)} onSendMail={item => void sendMail(item)} key={job.id} drafts={drafts.current} job={job} names={names} busy={busy} canMail={verified && !!config.mailEnabled && !!job.outputPath} onUpload={path => void openUpload(path)} onDelete={() => void deleteRecords(job.id)} onOpen={path => void openOutput(path)} onCopy={item => void publish(item)} onRegenerateCopy={item => void regenerateCopy(item)} onPublished={item => void markPublished(item)} onRevise={(item, plan) => revise(item, plan)} />
+          <aside className="min-w-0 rounded-xl border bg-card p-3">
+            <div className="mb-2 flex items-center justify-between pl-1"><h2 className="text-sm font-semibold">作品记录</h2><Button size="sm" variant="ghost" className="text-xs text-muted-foreground hover:text-destructive" disabled={busy} onClick={()=>void deleteRecords(null)}>清空记录</Button></div>
+            <div className="studio-history space-y-2">
+              {jobs.map(item=><button key={item.id} aria-pressed={item.id===job.id} onClick={()=>{setActiveId(item.id);scrollArea.current?.scrollTo(0,0)}} className={cn("flex w-full items-center gap-3 rounded-lg border p-2 text-left",item.id===job.id?"border-primary/50 bg-primary/10":"border-transparent hover:bg-muted")}>
+                {item.coverPath ? <img className="h-16 w-12 shrink-0 rounded-md object-cover" loading="lazy" alt="" src={videoMediaUrl(item,"cover.jpg")}/> : <span className="grid h-16 w-12 shrink-0 place-items-center rounded-md bg-muted"><Film className="h-4 w-4"/></span>}
+                <span className="min-w-0"><span className="line-clamp-2 break-words text-sm font-medium">{item.title}</span><span className="mt-1 block text-[11px] text-muted-foreground">{new Date(item.createdAt).toLocaleDateString("zh-CN")} · {jobStatusLabel(item)}</span></span>
+              </button>)}
+            </div>
+          </aside>
+        </div>}
+      </>}
+      {view==="online" && <section className="rounded-xl border bg-card p-4">
+        <div className="flex flex-wrap items-end gap-3"><div className="min-w-56 flex-1"><h2 className="text-sm font-semibold">搜索公开授权补充素材</h2><p className="mt-1 text-[11px] leading-5 text-muted-foreground">来源为 Wikimedia Commons，仅列出能核验开放授权且格式可供 本地引擎 使用的图片 / MP4；下载后保留作者、授权和来源页。</p><div className="relative mt-3"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><Input aria-label="搜索公开视频和图片" className="pl-9" value={query} maxLength={120} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && query.trim()) void searchStock(); }} placeholder="英文结果通常更多，例如 iceland sky" /></div></div><Button disabled={!!action || !query.trim()} onClick={() => void searchStock()}>{action === "stock" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}搜索素材</Button></div>
+        {!!stock.length && <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{stock.map(item => <article key={item.pageId} className="overflow-hidden rounded-lg border"><div className="aspect-video bg-muted">{item.kind === "image" ? <img src={item.thumbnail} alt="" loading="lazy" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><Play className="h-7 w-7 text-muted-foreground/50" /></div>}</div><div className="p-3"><h3 className="line-clamp-2 min-h-8 text-xs font-medium leading-4">{item.title}</h3><p className="mt-2 text-[11px] text-muted-foreground">{item.license} · {formatBytes(item.size)}</p><p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">{item.attribution || "作者见来源页"}</p><div className="mt-3 flex gap-2"><Button size="sm" className="flex-1" disabled={!!action || !config.sourceDir} onClick={() => void download(item.pageId)}>{action === `download:${item.pageId}` ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <CloudDownload className="h-3.5 w-3.5" />}下载</Button><Button size="sm" variant="outline" onClick={() => void tauri.openReader(item.pageUrl, item.title)}><ExternalLink className="h-3.5 w-3.5" /></Button></div></div></article>)}</div>}
+        {stockSearched && !stock.length && action !== "stock" && !error && <p className="mt-4 rounded-lg border border-dashed p-5 text-center text-xs text-muted-foreground">没有符合开放授权、格式和大小要求的结果，可换用更具体的英文关键词。</p>}
+      </section>}
+      <p className="pb-2 text-center text-[11px] leading-6 text-muted-foreground">请仅发布自己有权使用的素材与音乐。发布前请核对主题文案与实际画面；公开素材仍须遵守署名与授权条件，平台发布结果以笔记管理为准。</p>
+      </div>
+    </div>
+  </div>;
+}

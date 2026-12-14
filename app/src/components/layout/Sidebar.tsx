@@ -11,7 +11,7 @@ import {
 } from "@/lib/sidebar";
 import {
   Martini, ChefHat, Dumbbell, Bot, BookOpen, Building2, Car, Compass, FileText, FolderTree, Gem, LayoutDashboard,
-  Network, Search, Settings as SettingsIcon, Tags, TrendingUp, CircleDot, Music2, Wallet,
+  Network, Search, Settings as SettingsIcon, Tags, TrendingUp, CircleDot, Music2, Wallet, Clapperboard,
 } from "lucide-react";
 
 const ICONS: Record<SidebarIconName, typeof Compass> = {
@@ -35,6 +35,7 @@ const ICONS: Record<SidebarIconName, typeof Compass> = {
   cocktail: Martini,
   recipe: ChefHat,
   workout: Dumbbell,
+  video: Clapperboard,
 };
 
 /** 图标栏里的悬浮提示：折叠后没有文字，hover 才能知道是哪一页 */

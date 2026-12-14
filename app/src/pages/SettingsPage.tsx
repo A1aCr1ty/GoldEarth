@@ -157,7 +157,7 @@ export default function SettingsPage() {
                 autoComplete="off"
               />
               <p className="text-xs text-muted-foreground">
-                仅保存在本机。只有歌词留空时才调用 MiniMax；手动填写歌词或创作纯音乐无需配置。
+                仅保存在本机。只有歌词留空时才调用 MiniMax；手动填写歌词或创作纯音乐无需配置。视频剪辑使用独立的 MiniMax Code 登录，不读取此 Key。
               </p>
             </div>
             <div className="space-y-1.5">

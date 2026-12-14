@@ -1,0 +1,647 @@
+use super::model::{AssetKind, ProducedClip, VideoAsset, VideoJob, VideoPlan};
+use super::store::{data_dir, display_path, tool_path, write_json};
+use chrono::Local;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use tauri::AppHandle;
+
+fn duration(clip: &super::model::VideoClip) -> f64 {
+    (clip.end_seconds - clip.start_seconds).max(0.1)
+}
+
+async fn run_ffmpeg(configured: &str, directory: &Path, args: Vec<String>) -> Result<(), String> {
+    let target = directory.join(args.last().ok_or("未指定导出文件")?);
+    let output = tokio::process::Command::new(tool_path(configured, "ffmpeg"))
+        .current_dir(directory)
+        .args(["-nostdin", "-abort_on", "empty_output"])
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .map_err(|e| format!("无法启动 FFmpeg：{e}。请在视频创作设置中选择 ffmpeg.exe"))?;
+    if output.status.success() {
+        if !fs::metadata(&target).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return Err(format!("FFmpeg 未生成有效文件：{}", target.display()));
+        }
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let detail: String = stderr
+        .chars()
+        .rev()
+        .take(5000)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    Err(format!("FFmpeg 片段导出失败：{detail}"))
+}
+
+pub async fn export_clips(
+    app: &AppHandle,
+    job: &VideoJob,
+    plan: &VideoPlan,
+    assets: &[VideoAsset],
+    configured_ffmpeg: &str,
+) -> Result<(String, String, Vec<ProducedClip>), String> {
+    let directory = data_dir(app)?.join("jobs").join(&job.id);
+    export_clips_at(directory, job, plan, assets, configured_ffmpeg).await
+}
+
+pub async fn export_clips_at(
+    directory: PathBuf,
+    job: &VideoJob,
+    plan: &VideoPlan,
+    assets: &[VideoAsset],
+    configured_ffmpeg: &str,
+) -> Result<(String, String, Vec<ProducedClip>), String> {
+    let clips_dir = directory.join("clips");
+    fs::create_dir_all(&clips_dir).map_err(|e| format!("创建片段目录失败：{e}"))?;
+    let mut produced = Vec::new();
+    for (index, clip) in plan.clips.iter().enumerate() {
+        let asset = assets
+            .iter()
+            .find(|asset| asset.id == clip.asset_id && asset.kind != AssetKind::Audio)
+            .ok_or("剪辑方案引用了不存在的画面素材")?;
+        let length = duration(clip);
+        let focus = clip.focus_x.unwrap_or(0.5).clamp(0., 1.);
+        let crop=format!("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920:x=clip(iw*{focus}-ow/2\\,0\\,iw-ow)");
+        if asset.kind == AssetKind::Image || clip.still_at.is_some() {
+            let output = clips_dir.join(format!("{:02}.jpg", index + 1));
+            // Seeking even to zero can discard the only packet in a JPEG.
+            let mut args = vec!["-y".into(), "-hide_banner".into()];
+            if asset.kind == AssetKind::Video {
+                if let Some(at) = clip.still_at.filter(|at| *at > 0.) {
+                    args.extend(["-ss".into(), at.to_string()]);
+                }
+            }
+            args.extend([
+                "-i".into(),
+                asset.path.clone(),
+                "-vf".into(),
+                format!("{crop},setsar=1"),
+                "-frames:v".into(),
+                "1".into(),
+                "-q:v".into(),
+                "2".into(),
+                "-update".into(),
+                "1".into(),
+                output.to_string_lossy().into_owned(),
+            ]);
+            run_ffmpeg(configured_ffmpeg, &directory, args)
+                .await
+                .map_err(|e| format!("第 {} 段（{}）导出失败：{e}", index + 1, asset.name))?;
+            produced.push(ProducedClip {
+                asset_id: asset.id.clone(),
+                path: display_path(&output),
+                kind: AssetKind::Image,
+                duration: length,
+            });
+        } else {
+            let output = clips_dir.join(format!("{:02}.mp4", index + 1));
+            run_ffmpeg(
+                configured_ffmpeg,
+                &directory,
+                vec![
+                    "-y".into(),
+                    "-hide_banner".into(),
+                    "-ss".into(),
+                    format!("{:.3}", clip.start_seconds),
+                    "-i".into(),
+                    asset.path.clone(),
+                    "-t".into(),
+                    format!("{length:.3}"),
+                    "-vf".into(),
+                    format!("{crop},fps=30,setsar=1,format=yuv420p"),
+                    "-an".into(),
+                    "-c:v".into(),
+                    "libx264".into(),
+                    "-preset".into(),
+                    "medium".into(),
+                    "-crf".into(),
+                    "20".into(),
+                    "-movflags".into(),
+                    "+faststart".into(),
+                    output.to_string_lossy().into_owned(),
+                ],
+            )
+            .await
+            .map_err(|e| format!("第 {} 段（{}）导出失败：{e}", index + 1, asset.name))?;
+            produced.push(ProducedClip {
+                asset_id: asset.id.clone(),
+                path: display_path(&output),
+                kind: AssetKind::Video,
+                duration: length,
+            });
+        }
+    }
+    if produced.is_empty() {
+        return Err("没有可导出的素材片段".into());
+    }
+    let cover = directory.join("cover.jpg");
+    let first = &produced[0];
+    let mut cover_args = vec!["-y".into(), "-hide_banner".into()];
+    if first.kind == AssetKind::Video && first.duration > 0.6 {
+        cover_args.extend(["-ss".into(), "0.5".into()]);
+    }
+    cover_args.extend([
+        "-i".into(),
+        first.path.clone(),
+        "-frames:v".into(),
+        "1".into(),
+        "-q:v".into(),
+        "2".into(),
+        "-update".into(),
+        "1".into(),
+        cover.to_string_lossy().into_owned(),
+    ]);
+    run_ffmpeg(configured_ffmpeg, &directory, cover_args).await?;
+    let used: Vec<Value> = plan
+        .clips
+        .iter()
+        .filter_map(|clip| assets.iter().find(|asset| asset.id == clip.asset_id))
+        .map(|asset| json!({
+            "id": asset.id, "name": asset.name, "source": asset.source,
+            "sourceUrl": asset.source_url, "license": asset.license, "attribution": asset.attribution,
+        }))
+        .collect();
+    let project = directory.join("project.json");
+    write_json(
+        &project,
+        &json!({
+            "id": job.id, "generatedAt": Local::now().to_rfc3339(), "mode": "local",
+            "planner": "local-frame-analysis", "exporter": "FFmpeg",
+            "width": 1080, "height": 1920, "fps": 30, "audio": "授权 BGM 单轨连续播放，原视频音轨静音，无字幕",
+            "plan": plan, "clips": produced, "assets": used,
+            "publishing": "仅导出本地 MP4，人工审核上传"
+        }),
+    )?;
+    let attributions = used
+        .iter()
+        .filter_map(|asset| {
+            let name = asset["name"].as_str().unwrap_or("素材");
+            let source = asset["source"].as_str().unwrap_or("本地素材");
+            let license = asset["license"].as_str().unwrap_or("按原授权使用");
+            let url = asset["sourceUrl"].as_str().unwrap_or("");
+            Some(format!("{name}｜{source}｜{license}｜{url}"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(directory.join("sources.txt"), attributions)
+        .map_err(|e| format!("保存素材授权信息失败：{e}"))?;
+    Ok((display_path(&cover), display_path(&project), produced))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::video_studio::model::VideoClip;
+
+    #[tokio::test]
+    #[ignore = "requires explicit failed job and local media"]
+    async fn replay_failed_export() {
+        let root = PathBuf::from(std::env::var("GOLDEARTH_REPLAY_ROOT").unwrap());
+        let id = std::env::var("GOLDEARTH_REPLAY_ID").unwrap();
+        uuid::Uuid::parse_str(&id).unwrap();
+        let mut cfg: VideoConfig =
+            serde_json::from_slice(&fs::read(root.join("config.json")).unwrap()).unwrap();
+        let jobs: Vec<VideoJob> =
+            serde_json::from_slice(&fs::read(root.join("jobs.json")).unwrap()).unwrap();
+        let job = jobs
+            .iter()
+            .find(|j| j.id == id && j.status == "failed")
+            .unwrap();
+        let plan = job.plan.as_ref().unwrap();
+        let mut assets: Vec<VideoAsset> =
+            serde_json::from_slice(&fs::read(root.join("assets.json")).unwrap()).unwrap();
+        super::super::store::ensure_music(&root, &mut cfg, &mut assets).unwrap();
+        let bgm = assets
+            .iter()
+            .find(|a| a.kind == AssetKind::Audio && Some(&a.id) == plan.bgm_asset_id.as_ref())
+            .unwrap();
+        let dir = root
+            .join("jobs")
+            .join(format!("{}-{}", id, Local::now().timestamp_millis()));
+        fs::create_dir(&dir).unwrap();
+        println!("replay: {}", dir.display());
+        let (_, _, clips) = export_clips_at(dir.clone(), job, plan, &assets, &cfg.ffmpeg_path)
+            .await
+            .unwrap();
+        assert_eq!(clips.len(), plan.clips.len());
+        assemble(&cfg, &dir, &clips, &bgm.path).await.unwrap();
+    }
+
+    fn asset(
+        id: &str,
+        path: &Path,
+        kind: AssetKind,
+        duration: Option<f64>,
+        has_audio: bool,
+    ) -> VideoAsset {
+        VideoAsset {
+            id: id.into(),
+            path: path.to_string_lossy().into_owned(),
+            name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            kind,
+            size: fs::metadata(path).map(|m| m.len()).unwrap_or(1),
+            modified: String::new(),
+            duration,
+            width: Some(640),
+            height: Some(360),
+            has_audio,
+            media_attached: true,
+            digest: None,
+            duplicate_of: None,
+            source: "测试素材".into(),
+            source_url: None,
+            license: None,
+            attribution: None,
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires explicit local demo directory and logged-in Kimi"]
+    async fn live_landscape_demo() {
+        let Ok(root) = std::env::var("GOLDEARTH_LIVE_DEMO") else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let dir = root.join(format!("demo-{}", uuid::Uuid::new_v4()));
+        let cfg = VideoConfig {
+            ffmpeg_path: std::env::var("GOLDEARTH_TEST_FFMPEG").unwrap(),
+            bgm_asset_id: Some("music".into()),
+            ..Default::default()
+        };
+        let mut assets: Vec<_> = [
+            "mountain-lake.jpg",
+            "mountain-sunset.jpg",
+            "mountain-valley.jpg",
+        ]
+        .iter()
+        .map(|name| {
+            asset(
+                name,
+                &root.join("sources").join(name),
+                AssetKind::Image,
+                None,
+                false,
+            )
+        })
+        .collect();
+        fs::create_dir_all(&dir).unwrap();
+        let mut cfg = cfg;
+        if let Ok(path) = std::env::var("GOLDEARTH_DEMO_INPUTS") {
+            assets = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert!(assets.iter().all(|a| a.kind == AssetKind::Video));
+            cfg.duration_seconds = 12;
+            cfg.topic = "水的不同形态".into();
+        }
+        cfg.bgm_asset_id = None;
+        super::super::store::ensure_music(&dir, &mut cfg, &mut assets).unwrap();
+        let music = assets.last().unwrap().clone();
+        let mut plan = super::super::planner::create_plan(&cfg, &assets, &cfg.topic)
+            .await
+            .unwrap();
+        let agent = crate::db::models::Agent {
+            id: "demo".into(),
+            name: "Kimi".into(),
+            kind: crate::db::models::AgentKind::Kimi,
+            command: std::env::var("GOLDEARTH_TEST_KIMI").unwrap_or_else(|_| "kimi".into()),
+            args: vec![],
+            description: None,
+            enabled: true,
+            created_at: String::new(),
+        };
+        if std::env::var_os("GOLDEARTH_TEST_LOCAL").is_some() {
+            assert!(plan.clips.iter().all(|c| c.still_at.is_some()
+                || assets
+                    .iter()
+                    .any(|a| a.id == c.asset_id && a.kind == AssetKind::Image)
+                || c.end_seconds - c.start_seconds <= 1.801));
+            assert!(plan.clips.len() >= 2);
+        } else if let Ok(file) = std::env::var("GOLDEARTH_REPLAY") {
+            let raw = fs::read_to_string(file).unwrap();
+            super::super::vision::apply(&mut plan, &raw).unwrap();
+        } else {
+            super::super::vision::direct(
+                agent,
+                &cfg,
+                &assets,
+                &mut plan,
+                &dir.join("vision"),
+                &cfg.topic,
+                &[],
+            )
+            .await
+            .unwrap();
+        }
+        super::super::planner::apply_bgm(&mut plan, &assets, cfg.bgm_asset_id.as_deref()).unwrap();
+        let (_, _, clips) = export_clips_at(
+            dir.clone(),
+            &VideoJob::new(None),
+            &plan,
+            &assets,
+            &cfg.ffmpeg_path,
+        )
+        .await
+        .unwrap();
+        println!(
+            "DEMO={}",
+            assemble(&cfg, &dir, &clips, &music.path).await.unwrap()
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires GOLDEARTH_TEST_FFMPEG and real clip exports"]
+    async fn exports_local_movie() {
+        let ffmpeg = std::env::var("GOLDEARTH_TEST_FFMPEG").expect("FFmpeg path");
+        let directory =
+            std::env::temp_dir().join(format!("goldearth-clip-export-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let video = directory.join("input.mp4");
+        let image = directory.join("sky.png");
+        run_ffmpeg(
+            &ffmpeg,
+            &directory,
+            vec![
+                "-y".into(),
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                "testsrc2=size=640x360:rate=30".into(),
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                "sine=frequency=440:sample_rate=48000".into(),
+                "-t".into(),
+                "4".into(),
+                "-c:v".into(),
+                "libx264".into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+                "-c:a".into(),
+                "aac".into(),
+                video.to_string_lossy().into_owned(),
+            ],
+        )
+        .await
+        .unwrap();
+        run_ffmpeg(
+            &ffmpeg,
+            &directory,
+            vec![
+                "-y".into(),
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                "color=c=skyblue:size=640x360:duration=1".into(),
+                "-frames:v".into(),
+                "1".into(),
+                image.to_string_lossy().into_owned(),
+            ],
+        )
+        .await
+        .unwrap();
+        let assets = vec![
+            asset("video", &video, AssetKind::Video, Some(4.0), true),
+            asset("image", &image, AssetKind::Image, None, false),
+        ];
+        let plan = VideoPlan {
+            title: "片段测试".into(),
+            description: "只导出片段".into(),
+            tags: vec!["旅行".into()],
+            clips: vec![
+                VideoClip {
+                    asset_id: "video".into(),
+                    start_seconds: 0.0,
+                    end_seconds: 2.0,
+                    caption: String::new(),
+                    still_at: None,
+                    focus_x: None,
+                },
+                VideoClip {
+                    asset_id: "image".into(),
+                    start_seconds: 0.0,
+                    end_seconds: 2.0,
+                    caption: String::new(),
+                    still_at: None,
+                    focus_x: None,
+                },
+            ],
+            ..Default::default()
+        };
+        let output = directory.join("output");
+        let (_, project, clips) = export_clips_at(
+            output.clone(),
+            &VideoJob::new(None),
+            &plan,
+            &assets,
+            &ffmpeg,
+        )
+        .await
+        .unwrap();
+        let config = VideoConfig {
+            ffmpeg_path: ffmpeg.clone(),
+            ..Default::default()
+        };
+        let mut inputs = assets.clone();
+        let audio = asset("audio", &video, AssetKind::Audio, Some(4.0), true);
+        inputs.push(audio.clone());
+        let mut cfg = config.clone();
+        cfg.bgm_asset_id = Some(audio.id.clone());
+        let auto = super::super::planner::create_plan(&cfg, &inputs, "测试")
+            .await
+            .unwrap();
+        assert!(!auto.clips.is_empty());
+        let auto_dir = directory.join("automatic");
+        let (_, _, generated) = export_clips_at(
+            auto_dir.clone(),
+            &VideoJob::new(None),
+            &auto,
+            &inputs,
+            &ffmpeg,
+        )
+        .await
+        .unwrap();
+        assemble(&cfg, &auto_dir, &generated, &audio.path)
+            .await
+            .unwrap();
+        // Verify consecutive photo dissolves as well as a hard video cut.
+        let clips = vec![
+            clips[1].clone(),
+            clips[1].clone(),
+            clips[1].clone(),
+            clips[0].clone(),
+        ];
+        let movie = assemble(&config, &output, &clips, &audio.path)
+            .await
+            .unwrap();
+        assert!(Path::new(&movie).is_file());
+        assert_eq!(clips.len(), 4);
+        assert!(Path::new(&project).is_file());
+        assert!(Path::new(&clips[0].path).is_file());
+        assert!(Path::new(&clips[1].path).is_file());
+        let probe = tokio::process::Command::new(super::tool_path(&ffmpeg, "ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,width,height:format=duration",
+                "-of",
+                "json",
+            ])
+            .arg(&movie)
+            .output()
+            .await
+            .unwrap();
+        let data: Value = serde_json::from_slice(&probe.stdout).unwrap();
+        assert_eq!(data["streams"].as_array().unwrap().len(), 2);
+        assert_eq!(data["streams"][0]["codec_type"], "video");
+        assert_eq!(data["streams"][0]["width"], 1080);
+        assert_eq!(data["streams"][0]["height"], 1920);
+        let duration: f64 = data["format"]["duration"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((duration - clips.iter().map(|c| c.duration).sum::<f64>()).abs() < 0.15);
+    }
+}
+
+use super::model::VideoConfig;
+fn detected_volume(stderr: &str, kind: &str) -> Option<f32> {
+    stderr.lines().find_map(|line| {
+        line.split(&format!("{kind}_volume:"))
+            .nth(1)?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    })
+}
+
+async fn validate_output(config: &VideoConfig, path: &Path) -> Result<(), String> {
+    let probe =
+        tokio::process::Command::new(super::store::tool_path(&config.ffmpeg_path, "ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "json",
+            ])
+            .arg(path)
+            .output()
+            .await
+            .map_err(|e| format!("无法检查本地成片：{e}"))?;
+    let data: Value =
+        serde_json::from_slice(&probe.stdout).map_err(|e| format!("本地成片媒体信息无效：{e}"))?;
+    let streams = data["streams"].as_array().ok_or("本地成片没有媒体轨")?;
+    if !streams.iter().any(|stream| stream["codec_type"] == "video")
+        || !streams.iter().any(|stream| stream["codec_type"] == "audio")
+    {
+        return Err("本地成片必须同时包含画面和 BGM 音轨".into());
+    }
+    let detection =
+        tokio::process::Command::new(super::store::tool_path(&config.ffmpeg_path, "ffmpeg"))
+            .args(["-hide_banner", "-i"])
+            .arg(path)
+            .args(["-map", "0:a:0", "-af", "volumedetect", "-f", "null", "-"])
+            .output()
+            .await
+            .map_err(|e| format!("无法检查本地成片音量：{e}"))?;
+    let stderr = String::from_utf8_lossy(&detection.stderr);
+    let maximum = detected_volume(&stderr, "max").ok_or("无法读取本地成片音量")?;
+    if maximum <= -70.0 {
+        return Err(format!(
+            "本地成片接近静音（最大音量 {maximum} dB），已停止交付"
+        ));
+    }
+    Ok(())
+}
+
+pub async fn assemble(
+    cfg: &VideoConfig,
+    dir: &Path,
+    clips: &[ProducedClip],
+    music: &str,
+) -> Result<String, String> {
+    let mut args = vec!["-y".to_string(), "-nostdin".into(), "-hide_banner".into()];
+    let mut graph = String::new();
+    // Each photo borrows 12 extra frames for the dissolve, keeping beat positions fixed.
+    args.extend(["-filter_complex_threads".into(), "2".into()]);
+    let mut groups: Vec<String> = Vec::new();
+    let mut group_frames = 0u64;
+    let mut frames = 0u64;
+    for (i, c) in clips.iter().enumerate() {
+        let photo = c.kind == AssetKind::Image;
+        let incoming = photo && i > 0 && clips[i - 1].kind == AssetKind::Image;
+        let extra = if photo && clips.get(i + 1).is_some_and(|n| n.kind == AssetKind::Image) {
+            12
+        } else {
+            0
+        };
+        let count = (c.duration * 30.).round().max(1.) as u64;
+        if photo {
+            args.extend(["-loop".into(), "1".into(), "-framerate".into(), "30".into()]);
+        }
+        args.extend([
+            "-t".into(),
+            ((count + extra) as f64 / 30.).to_string(),
+            "-i".into(),
+            c.path.clone(),
+        ]);
+        graph += &format!("[{i}:v]fps=30,format=yuv420p,setsar=1,settb=1/30,setpts=N[v{i}];");
+        if incoming {
+            let prev = groups.pop().unwrap();
+            graph += &format!(
+                "{prev}[v{i}]xfade=transition=fade:duration=0.4:offset={}[mix{i}];",
+                group_frames as f64 / 30.
+            );
+            groups.push(format!("[mix{i}]"));
+        } else {
+            group_frames = 0;
+            groups.push(format!("[v{i}]"));
+        }
+        frames += count;
+        group_frames += count;
+    }
+    let total = frames as f64 / 30.;
+    graph+=&format!("{}concat=n={}:v=1:a=0,format=yuv420p[v];[{}:a:0]atrim=duration={total},asetpts=PTS-STARTPTS,afade=t=out:st={}:d=0.6[a]",groups.join(""),groups.len(),clips.len(),(total-0.6).max(0.));
+    let path = dir.join("final.mp4");
+    args.extend(
+        [
+            "-stream_loop",
+            "-1",
+            "-i",
+            music,
+            "-filter_complex",
+            &graph,
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            "final.mp4",
+        ]
+        .map(String::from),
+    );
+    run_ffmpeg(&cfg.ffmpeg_path, dir, args).await?;
+    validate_output(cfg, &path).await?;
+    Ok(display_path(&path))
+}

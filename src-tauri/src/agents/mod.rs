@@ -1191,7 +1191,7 @@ process.stdin.on("end", () => {
 "#;
 
 #[cfg(windows)]
-fn build_kimi_stdin_command(
+pub(crate) fn build_kimi_stdin_command(
     agent: &Agent,
     bin_path: Option<&str>,
     work_dir: Option<&std::path::Path>,

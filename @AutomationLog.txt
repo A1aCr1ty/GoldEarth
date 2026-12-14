@@ -1,0 +1,4 @@
+2026-12-11 09:46:35.548 <string>[1] <module> -> Find Control Timeout(10s): {Name: '剪映专业版', ControlType: WindowControl}
+2026-12-11 11:06:53.713 <string>[1] <module> -> Find Control Timeout(10s): {Name: '导出', ControlType: WindowControl}
+2026-12-11 11:10:27.444 <string>[1] <module> -> Find Control Timeout(10s): {ControlType: WindowControl, Compare: <function <lambda> at 0x0000025405A0BA00>}
+2026-12-11 11:10:49.842 <string>[1] <module> -> Find Control Timeout(10s): {Name: '剪映专业版', ControlType: WindowControl}

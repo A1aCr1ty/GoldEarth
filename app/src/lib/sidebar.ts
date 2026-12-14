@@ -12,7 +12,7 @@
 export type SidebarIconName =
   | "dashboard" | "compass" | "tags" | "building" | "car" | "gem"
   | "trending" | "book" | "search" | "note" | "folder" | "network"
-  | "bot" | "settings" | "basketball" | "music" | "account" | "recipe" | "workout" | "cocktail";
+  | "bot" | "settings" | "basketball" | "music" | "account" | "recipe" | "workout" | "cocktail" | "video";
 
 export interface SidebarLeaf {
   /** 叶子节点：可导航页面，to 唯一 */
@@ -95,6 +95,7 @@ export const NAV_TREE: SidebarGroup[] = [
     label: "创作",
     icon: "note",
     children: [
+      { to: "/video-studio", label: "视频创作", icon: "video", hint: "夸克素材、Kimi 镜头分析与本地剪辑" },
       { to: "/notes", label: "笔记", icon: "note", hint: "Markdown 笔记与 Agent 对话" },
       { to: "/categories", label: "分类", icon: "folder", hint: "笔记分类管理" },
       { to: "/archify", label: "Archify", icon: "network", hint: "架构图与流程图工作台" },

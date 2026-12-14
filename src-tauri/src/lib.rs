@@ -28,6 +28,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol("video", commands::video_studio::media::handle)
         .setup(|app| {
             let storage = db::Storage::new(app.handle())?;
             storage.init()?;
@@ -39,6 +40,7 @@ pub fn run() {
             app.manage(state);
             commands::macro_finance::start_scheduler(app.handle().clone());
             commands::research_reports::start_scheduler(app.handle().clone());
+            commands::video_studio::start_scheduler(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -55,6 +57,23 @@ pub fn run() {
             commands::music_catalog::music_catalog_search,
             commands::music_catalog::music_archive_download,
             commands::music_creation::music_generate,
+            commands::video_studio::video_studio_status,
+            commands::video_studio::video_studio_configure,
+            commands::video_studio::video_studio_thumbnail,
+            commands::video_studio::video_studio_quark,
+            commands::video_studio::video_studio_scan,
+            commands::video_studio::video_studio_generate,
+            commands::video_studio::video_studio_revise,
+            commands::video_studio::video_studio_regenerate_copy,
+            commands::video_studio::video_studio_stock_search,
+            commands::video_studio::video_studio_stock_download,
+            commands::video_studio::video_studio_delete_records,
+            commands::video_studio::delivery::video_studio_authorize_mail,
+            commands::video_studio::delivery::video_studio_send_mail,
+            commands::video_studio::delivery::video_studio_retry_mail,
+            commands::video_studio::video_studio_review_text,
+            commands::video_studio::video_studio_mark_published,
+            commands::video_studio::video_studio_open_output,
             commands::robotics::robot_feed,
             commands::robotics::robot_collection,
             commands::robotics::robot_sources,

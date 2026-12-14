@@ -15,6 +15,7 @@ pub mod music_catalog;
 pub mod music_creation;
 pub mod strategy;
 pub mod value_research;
+pub mod video_studio;
 pub mod notes;
 pub mod nba;
 pub mod nba_feed;

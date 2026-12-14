@@ -24,6 +24,7 @@ import RecipesPage from "@/pages/RecipesPage";
 import WorkoutPage from "@/pages/WorkoutPage";
 import CocktailsPage from "@/pages/CocktailsPage";
 import XiaxingqiuPage from "@/pages/XiaxingqiuPage";
+import VideoStudioPage from "@/pages/VideoStudioPage";
 export default function App() {
   return (
     <HashRouter>
@@ -47,6 +48,7 @@ export default function App() {
           <Route path="/stock-accounts" element={<StockAccountsPage />} />
           <Route path="/explore" element={<ExplorePage />} />
           <Route path="/xiaxingqiu" element={<XiaxingqiuPage />} />
+          <Route path="/video-studio" element={<VideoStudioPage />} />
           <Route path="/prices" element={<PricePage />} />
           <Route path="/agents" element={<AgentsPage />} />
           <Route path="/archify" element={<ArchifyPage />} />

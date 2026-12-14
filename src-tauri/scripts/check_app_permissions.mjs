@@ -15,4 +15,5 @@ const capability = JSON.parse(read("../capabilities/default.json"));
 assert.ok(capability.windows.includes("main"));
 assert.ok(capability.permissions.includes("allow-app-commands"));
 assert.equal(capability.remote, undefined, "Application commands must not be granted to remote quote pages");
+assert.ok(!capability.windows.includes("video-publisher"), "The remote Xiaohongshu publisher must not inherit application commands");
 console.log("通过：" + registered.length + " 个命令的注册、构建清单、主窗口权限白名单一致，远程报价页无应用命令权限。");

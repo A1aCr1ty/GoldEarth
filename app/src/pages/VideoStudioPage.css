@@ -1,0 +1,25 @@
+.studio-shell { container: studio / inline-size; }
+.studio-summary {
+  display:grid;
+  grid-template-columns:minmax(0,2fr) minmax(0,.8fr) repeat(2,minmax(0,1fr));
+  gap:1rem;
+  padding:1rem 1.25rem;
+}
+.studio-layout {display:grid; grid-template-columns:minmax(0,1fr) clamp(230px,24%,320px); align-items:start; gap:1rem}
+.studio-work {container: work / inline-size}
+.studio-content.has-preview {display:grid;grid-template-columns:minmax(0,42%) minmax(0,1fr);gap:1.25rem;align-items:start}
+.studio-player {margin:auto;aspect-ratio:9/16;width:min(100%,34vh,340px);overflow:hidden;border-radius:.75rem;background:black}
+.studio-history {max-height:60vh;overflow:auto}
+.studio-assets {grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
+.studio-shell :is(input,select,label) {min-width:0;max-width:100%}
+@container studio (max-width:880px) {
+  .studio-layout {grid-template-columns:minmax(0,1fr)}
+  .studio-history {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:.5rem;max-height:19rem}
+  .studio-history > button {margin:0}
+}
+@container studio (max-width:620px) {
+  .studio-summary {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container work (max-width:500px) {
+  .studio-content.has-preview {grid-template-columns:minmax(0,1fr)}
+}
