@@ -3,11 +3,57 @@ mod vision;
 use tauri::Manager;
 mod library;
 mod quark;
+mod recycle;
 #[tauri::command]
-pub async fn video_studio_quark(app: AppHandle, login: bool) -> Result<(), String> {
-    if login { return quark::login(app).await; }
-    quark::start(app);
-    Ok(())
+pub async fn video_studio_quark(
+    app: AppHandle,
+    login: bool,
+    query: Option<String>,
+    kind: Option<String>,
+    more: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    if login {
+        quark::login(app).await?;
+        return Ok(serde_json::Value::Null);
+    }
+    quark::search(
+        &app,
+        query.unwrap_or_default(),
+        kind.unwrap_or_else(|| "all".into()),
+        more.unwrap_or_default(),
+    )
+    .await
+}
+#[tauri::command]
+pub async fn video_studio_catalog(
+    app: AppHandle,
+    id: String,
+    entry: Option<model::CatalogEntry>,
+    recycle_file: bool,
+    modified: String,
+) -> Result<VideoSnapshot, String> {
+    RUNNING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .map_err(|_| "正在制作，请稍后再修改素材")?;
+    let guard = RunGuard;
+    let mut cfg = store::config(&app);
+    let assets = store::cached_assets(&app);
+    let asset = assets
+        .iter()
+        .find(|a| a.id == id && a.modified == modified && a.kind != AssetKind::Audio)
+        .ok_or("素材已变化，请刷新")?;
+    if recycle_file {
+        recycle::manual(&cfg, asset)?;
+        store::scan(&app, &cfg).await?;
+    } else {
+        let mut entry = entry.ok_or("缺少目录信息")?;
+        entry.alias = entry.alias.trim().chars().take(150).collect();
+        entry.group = entry.group.trim().chars().take(60).collect();
+        cfg.catalog.insert(id, entry);
+        store::save_config(&app, cfg)?;
+    }
+    drop(guard);
+    snapshot(&app).await
 }
 pub(crate) mod media;
 mod model;
@@ -44,7 +90,7 @@ pub async fn snapshot(app: &AppHandle) -> Result<VideoSnapshot, String> {
     Ok(VideoSnapshot {
         mail_authorized: delivery::authorized(&config.mail_address),
         sync_status: store::sync_status(),
-        quark_status: quark::status(),
+
         config,
         assets,
         jobs: store::jobs(app),
@@ -112,6 +158,7 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
             .iter()
             .filter(|asset| {
                 asset.kind != AssetKind::Audio
+                    && !config.catalog.get(&asset.id).is_some_and(|e| e.removed)
                     && (selected.is_empty() || selected.contains(&asset.id))
             })
             .cloned()
@@ -125,9 +172,17 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
             .filter(|job| job.status == "ready" && !job.title.trim().is_empty())
             .map(|job| job.title.clone())
             .collect();
+        if let Some(topic) = input
+            .topic
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            config.topic = topic.to_owned();
+        }
         library::rank(&mut visuals, &history, &config, selected.is_empty());
         if visuals.is_empty() {
-            return Err("未使用的画面已用完，请检查夸克更新或手动选材".into());
+            return Err("没有可用画面，请检查素材目录".into());
         }
         let mut candidates = visuals;
         candidates.extend(
@@ -135,22 +190,12 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
                 .filter(|asset| asset.kind == AssetKind::Audio)
                 .cloned(),
         );
-        let topic = input
-            .topic
-            .as_deref()
-            .map(str::trim)
-            .filter(|topic| !topic.is_empty())
-            .unwrap_or(&config.topic);
-
-        let mut plan = planner::create_plan(&config, &candidates, topic).await?;
+        let topic = config.topic.as_str();
+        let mut plan =
+            planner::create_plan(&config, &candidates, topic, &library::usage(&history)).await?;
         planner::refine_copy(&mut plan, topic, &previous_titles);
         if let Some(id) = &config.vision_agent_id {
-            let agent = app
-                .state::<crate::AppState>()
-                .storage
-                .list_agents()
-                .into_iter()
-                .find(|a| &a.id == id);
+            let agent = vision::resolve(id, app.state::<crate::AppState>().storage.list_agents());
             let dir = store::data_dir(&app)?
                 .join("jobs")
                 .join(&job.id)
@@ -173,6 +218,7 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
             if let Err(e) = result {
                 plan.visual_review = Some(format!("已回退本地剪辑：{e}"));
             }
+            planner::sync_order(&config, &candidates, &mut plan).await;
             planner::avoid_repeated_title(&mut plan, topic, &previous_titles);
         }
         let bgm = planner::apply_bgm(&mut plan, &candidates, config.bgm_asset_id.as_deref())?;
@@ -419,12 +465,7 @@ pub async fn video_studio_regenerate_copy(
         .collect();
     let (mut generated, analysis_assets) = copy_analysis_media(&job)?;
     if let Some(id) = &config.vision_agent_id {
-        let agent = app
-            .state::<crate::AppState>()
-            .storage
-            .list_agents()
-            .into_iter()
-            .find(|agent| &agent.id == id)
+        let agent = vision::resolve(id, app.state::<crate::AppState>().storage.list_agents())
             .ok_or("未找到所选 Kimi Agent")?;
         let dir = store::data_dir(&app)?
             .join("jobs")
@@ -533,28 +574,9 @@ pub fn start_scheduler(app: AppHandle) {
             }
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
-        let mut next_scan = tokio::time::Instant::now();
-        let mut next_cleanup = next_scan;
-        let mut next_cloud = next_scan;
         loop {
             if !RUNNING.load(Ordering::SeqCst) {
                 let config = store::config(&app);
-                if tokio::time::Instant::now() >= next_cleanup {
-                    if let Ok(dir) = store::data_dir(&app) {
-                        store::clean_previews(&dir.join("jobs"));
-                    }
-                    next_cleanup = tokio::time::Instant::now() + Duration::from_secs(3600);
-                }
-                if !config.source_dir.is_empty() && tokio::time::Instant::now() >= next_scan {
-                    if let Err(e) = store::scan(&app, &config).await {
-                        eprintln!("夸克目录刷新失败：{e}");
-                    }
-                    next_scan = tokio::time::Instant::now() + Duration::from_secs(60);
-                }
-                if !config.source_dir.is_empty() && !config.quark_share.is_empty() && tokio::time::Instant::now() >= next_cloud {
-                    quark::start(app.clone());
-                    next_cloud = tokio::time::Instant::now() + Duration::from_secs(1800);
-                }
                 if config.mail_enabled && delivery::authorized(&config.mail_address) {
                     if let Some(job) = store::jobs(&app)
                         .into_iter()
@@ -707,6 +729,7 @@ mod tests {
         let job = VideoJob {
             recycled_asset_ids: vec!["original".into()],
             produced_clips: vec![model::ProducedClip {
+                original_audio: None,
                 asset_id: "original".into(),
                 path: "jobs/job-1/clips/01.mp4".into(),
                 kind: AssetKind::Video,

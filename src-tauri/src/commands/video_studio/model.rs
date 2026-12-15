@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VideoConfig {
+    pub edit_mode: EditMode,
+    pub natural_audio: bool,
+    pub color_match: bool,
+    pub catalog: std::collections::HashMap<String,CatalogEntry>,
     pub quark_share: String,
     pub source_dir: String,
     pub ffmpeg_path: String,
@@ -21,9 +25,22 @@ pub struct VideoConfig {
     pub bgm_asset_id: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditMode {
+    Quick,
+    #[default]
+    Fine,
+    Director,
+}
+
 impl Default for VideoConfig {
     fn default() -> Self {
         Self {
+            edit_mode: EditMode::Fine,
+            natural_audio: false,
+            color_match: true,
+            catalog: Default::default(),
             quark_share: String::new(),
             source_dir: String::new(),
             ffmpeg_path: String::new(),
@@ -132,6 +149,8 @@ pub struct VideoPlan {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProducedClip {
+    #[serde(skip)]
+    pub original_audio: Option<(String, f64)>,
     pub asset_id: String,
     pub path: String,
     pub kind: AssetKind,
@@ -203,7 +222,7 @@ pub struct VideoSnapshot {
     pub jobs: Vec<VideoJob>,
     pub running: bool,
     pub mail_authorized: bool,
-    pub quark_status: String,
+
     pub sync_status: String,
     pub ffmpeg_ready: bool,
     pub ffmpeg_version: Option<String>,
@@ -267,4 +286,13 @@ pub fn due_slots(
         .map(|time| slot_key(date, time))
         .filter(|key| !jobs.iter().any(|job| job.slot_key.as_ref() == Some(key)))
         .collect()
+}
+
+
+#[derive(Clone,Debug,Default,serde::Serialize,serde::Deserialize)]
+#[serde(default)]
+pub struct CatalogEntry{
+    pub alias:String,
+    pub group:String,
+    pub removed:bool,
 }

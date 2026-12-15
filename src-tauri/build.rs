@@ -67,6 +67,7 @@ fn main() {
             "video_studio_configure",
             "video_studio_thumbnail",
             "video_studio_quark",
+            "video_studio_catalog",
             "video_studio_scan",
             "video_studio_generate",
             "video_studio_revise",

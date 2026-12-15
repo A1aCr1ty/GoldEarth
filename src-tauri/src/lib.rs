@@ -61,6 +61,7 @@ pub fn run() {
             commands::video_studio::video_studio_configure,
             commands::video_studio::video_studio_thumbnail,
             commands::video_studio::video_studio_quark,
+            commands::video_studio::video_studio_catalog,
             commands::video_studio::video_studio_scan,
             commands::video_studio::video_studio_generate,
             commands::video_studio::video_studio_revise,

@@ -98,6 +98,7 @@ pub async fn export_clips_at(
                 asset_id: asset.id.clone(),
                 path: display_path(&output),
                 kind: AssetKind::Image,
+                original_audio: None,
                 duration: length,
             });
         } else {
@@ -134,6 +135,9 @@ pub async fn export_clips_at(
                 asset_id: asset.id.clone(),
                 path: display_path(&output),
                 kind: AssetKind::Video,
+                original_audio: asset
+                    .has_audio
+                    .then(|| (asset.path.clone(), clip.start_seconds)),
                 duration: length,
             });
         }
@@ -174,7 +178,7 @@ pub async fn export_clips_at(
         &json!({
             "id": job.id, "generatedAt": Local::now().to_rfc3339(), "mode": "local",
             "planner": "local-frame-analysis", "exporter": "FFmpeg",
-            "width": 1080, "height": 1920, "fps": 30, "audio": "授权 BGM 单轨连续播放，原视频音轨静音，无字幕",
+            "width": 1080, "height": 1920, "fps": 30, "audio": "授权 BGM 连续播放，混音参数见 mix.json",
             "plan": plan, "clips": produced, "assets": used,
             "publishing": "仅导出本地 MP4，人工审核上传"
         }),
@@ -299,12 +303,20 @@ mod tests {
             cfg.duration_seconds = 12;
             cfg.topic = "水的不同形态".into();
         }
+        cfg.edit_mode = match std::env::var("GOLDEARTH_EDIT").as_deref() {
+            Ok("director") => super::super::model::EditMode::Director,
+            Ok("quick") => super::super::model::EditMode::Quick,
+            _ => super::super::model::EditMode::Fine,
+        };
+        cfg.color_match = cfg.edit_mode != super::super::model::EditMode::Quick;
+        cfg.natural_audio = std::env::var_os("GOLDEARTH_AUDIO").is_some();
         cfg.bgm_asset_id = None;
         super::super::store::ensure_music(&dir, &mut cfg, &mut assets).unwrap();
         let music = assets.last().unwrap().clone();
-        let mut plan = super::super::planner::create_plan(&cfg, &assets, &cfg.topic)
-            .await
-            .unwrap();
+        let mut plan =
+            super::super::planner::create_plan(&cfg, &assets, &cfg.topic, &Default::default())
+                .await
+                .unwrap();
         let agent = crate::db::models::Agent {
             id: "demo".into(),
             name: "Kimi".into(),
@@ -320,14 +332,23 @@ mod tests {
                 || assets
                     .iter()
                     .any(|a| a.id == c.asset_id && a.kind == AssetKind::Image)
-                || c.end_seconds - c.start_seconds <= 1.801));
+                || c.end_seconds - c.start_seconds
+                    <= if cfg.edit_mode == super::super::model::EditMode::Quick {
+                        1.801
+                    } else {
+                        4.001
+                    }));
             assert!(plan.clips.len() >= 2);
         } else if let Ok(file) = std::env::var("GOLDEARTH_REPLAY") {
             let raw = fs::read_to_string(file).unwrap();
             super::super::vision::apply(&mut plan, &raw).unwrap();
         } else {
             super::super::vision::direct(
-                agent,
+                if std::env::var_os("GOLDEARTH_M4").is_some() {
+                    super::super::vision::Director::M4
+                } else {
+                    super::super::vision::Director::Kimi(agent)
+                },
                 &cfg,
                 &assets,
                 &mut plan,
@@ -338,6 +359,7 @@ mod tests {
             .await
             .unwrap();
         }
+        println!("{} {:?}", plan.title, plan.visual_review);
         super::super::planner::apply_bgm(&mut plan, &assets, cfg.bgm_asset_id.as_deref()).unwrap();
         let (_, _, clips) = export_clips_at(
             dir.clone(),
@@ -452,7 +474,7 @@ mod tests {
         inputs.push(audio.clone());
         let mut cfg = config.clone();
         cfg.bgm_asset_id = Some(audio.id.clone());
-        let auto = super::super::planner::create_plan(&cfg, &inputs, "测试")
+        let auto = super::super::planner::create_plan(&cfg, &inputs, "测试", &Default::default())
             .await
             .unwrap();
         assert!(!auto.clips.is_empty());
@@ -523,14 +545,14 @@ fn detected_volume(stderr: &str, kind: &str) -> Option<f32> {
     })
 }
 
-async fn validate_output(config: &VideoConfig, path: &Path) -> Result<(), String> {
+async fn validate_output(config: &VideoConfig, path: &Path, expected: f64) -> Result<(), String> {
     let probe =
         tokio::process::Command::new(super::store::tool_path(&config.ffmpeg_path, "ffprobe"))
             .args([
                 "-v",
                 "error",
                 "-show_entries",
-                "stream=codec_type",
+                "stream=codec_type,width,height,duration",
                 "-of",
                 "json",
             ])
@@ -545,6 +567,19 @@ async fn validate_output(config: &VideoConfig, path: &Path) -> Result<(), String
         || !streams.iter().any(|stream| stream["codec_type"] == "audio")
     {
         return Err("本地成片必须同时包含画面和 BGM 音轨".into());
+    }
+    let video = streams
+        .iter()
+        .find(|s| s["codec_type"] == "video")
+        .ok_or("缺少视频轨")?;
+    let duration = video["duration"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or_default();
+    if video["width"] != 1080 || video["height"] != 1920 || (duration - expected).abs() > 0.15 {
+        return Err(format!(
+            "成片尺寸或时长异常，计划 {expected:.2} 秒，实际 {duration:.2} 秒"
+        ));
     }
     let detection =
         tokio::process::Command::new(super::store::tool_path(&config.ffmpeg_path, "ffmpeg"))
@@ -564,6 +599,36 @@ async fn validate_output(config: &VideoConfig, path: &Path) -> Result<(), String
     Ok(())
 }
 
+// Measure the rendered crop, keeping the correction constant across the shot.
+async fn luminance(cfg: &VideoConfig, clip: &ProducedClip) -> Option<f64> {
+    let mut cmd = tokio::process::Command::new(tool_path(&cfg.ffmpeg_path, "ffmpeg"));
+    cmd.kill_on_drop(true).args(["-nostdin", "-v", "error"]);
+    if clip.kind == AssetKind::Video {
+        cmd.args(["-ss", &(clip.duration * 0.45).to_string()]);
+    }
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        cmd.arg("-i")
+            .arg(&clip.path)
+            .args([
+                "-vf",
+                "scale=32:48",
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    (out.stdout.len() == 1536).then(|| out.stdout.iter().map(|v| *v as f64).sum::<f64>() / 1536.)
+}
+
 pub async fn assemble(
     cfg: &VideoConfig,
     dir: &Path,
@@ -574,6 +639,19 @@ pub async fn assemble(
     let mut graph = String::new();
     // Each photo borrows 12 extra frames for the dissolve, keeping beat positions fixed.
     args.extend(["-filter_complex_threads".into(), "2".into()]);
+    let mut levels = Vec::new();
+    if cfg.color_match {
+        for clip in clips {
+            levels.push(luminance(cfg, clip).await);
+        }
+    }
+    let mut sorted: Vec<_> = levels.iter().flatten().copied().collect();
+    sorted.sort_by(f64::total_cmp);
+    let reference = sorted
+        .get(sorted.len() / 2)
+        .copied()
+        .unwrap_or(128.)
+        .clamp(95., 165.);
     let mut groups: Vec<String> = Vec::new();
     let mut group_frames = 0u64;
     let mut frames = 0u64;
@@ -595,7 +673,14 @@ pub async fn assemble(
             "-i".into(),
             c.path.clone(),
         ]);
-        graph += &format!("[{i}:v]fps=30,format=yuv420p,setsar=1,settb=1/30,setpts=N[v{i}];");
+        let grade = if let Some(Some(level)) = levels.get(i) {
+            let adjust = ((reference - level) * 0.22 / 255.).clamp(-0.035, 0.035);
+            format!("eq=brightness={adjust:.5}:contrast=1.018:saturation=1.035,")
+        } else {
+            String::new()
+        };
+        graph +=
+            &format!("[{i}:v]fps=30,tpad=stop_mode=clone:stop=2,trim=end_frame={},format=yuv420p,{grade}setsar=1,settb=1/30,setpts=N[v{i}];",count+extra);
         if incoming {
             let prev = groups.pop().unwrap();
             graph += &format!(
@@ -611,14 +696,51 @@ pub async fn assemble(
         group_frames += count;
     }
     let total = frames as f64 / 30.;
-    graph+=&format!("{}concat=n={}:v=1:a=0,format=yuv420p[v];[{}:a:0]atrim=duration={total},asetpts=PTS-STARTPTS,afade=t=out:st={}:d=0.6[a]",groups.join(""),groups.len(),clips.len(),(total-0.6).max(0.));
+    graph+=&format!("{}concat=n={}:v=1:a=0,format=yuv420p[v];[{}:a:0]atrim=duration={total},asetpts=PTS-STARTPTS[bg];",groups.join(""),groups.len(),clips.len());
+    args.extend(["-stream_loop", "-1", "-i", music].map(String::from));
+    let mut tracks = String::from("[bg]");
+    let mut count = 0;
+    let mut offset = 0.;
+    for clip in clips {
+        let len = (clip.duration * 30.).round() / 30.;
+        if let Some((source, start)) = clip.original_audio.as_ref().filter(|_| cfg.natural_audio) {
+            let lead = if offset > 0. { start.min(0.18) } else { 0. };
+            let tail = (total - offset - len).clamp(0., 0.22);
+            let span = len + lead + tail;
+            let delay = ((offset - lead) * 1000.).round() as u64;
+            args.extend([
+                "-ss".into(),
+                (start - lead).to_string(),
+                "-t".into(),
+                span.to_string(),
+                "-i".into(),
+                source.clone(),
+            ]);
+            count += 1;
+            graph+=&format!("[{}:a:0]asetpts=PTS-STARTPTS,aresample=48000,highpass=f=65,volume=0.16,afade=t=in:d=0.18,afade=t=out:st={}:d=0.22,adelay={delay}:all=1[env{count}];",clips.len()+count,span-0.22);
+            tracks += &format!("[env{count}]");
+        }
+        offset += len;
+    }
+    let mix = if count > 0 {
+        format!(
+            "amix=inputs={}:duration=first:normalize=0,alimiter=limit=0.94:latency=1,",
+            count + 1
+        )
+    } else {
+        String::new()
+    };
+    graph += &format!(
+        "{tracks}{mix}afade=t=out:st={}:d=0.6[a]",
+        (total - 0.6).max(0.)
+    );
+    write_json(
+        &dir.join("mix.json"),
+        &json!({"editMode":cfg.edit_mode,"colorMatch":cfg.color_match,"luminance":levels,"sourceAudioTracks":count,"seconds":total}),
+    )?;
     let path = dir.join("final.mp4");
     args.extend(
         [
-            "-stream_loop",
-            "-1",
-            "-i",
-            music,
             "-filter_complex",
             &graph,
             "-map",
@@ -642,6 +764,6 @@ pub async fn assemble(
         .map(String::from),
     );
     run_ffmpeg(&cfg.ffmpeg_path, dir, args).await?;
-    validate_output(cfg, &path).await?;
+    validate_output(cfg, &path, total).await?;
     Ok(display_path(&path))
 }

@@ -101,7 +101,7 @@ pub fn apply_bgm(
         .cloned()
         .ok_or("选定的 BGM 不在夸克素材目录中，请重新扫描并选择")?;
     plan.bgm_asset_id = Some(bgm.id.clone());
-    plan.bgm_reason = format!("授权音频：{}；本地单轨连续播放，片尾淡出", bgm.name);
+    plan.bgm_reason = format!("授权音频：{}；连续播放，片尾淡出", bgm.name);
     Ok(bgm)
 }
 
@@ -155,7 +155,14 @@ fn cut_at(energy: &[f64], ideal: f64) -> f64 {
     best.1
 }
 
+#[derive(Clone)]
 struct Shot {
+    motion: f64,
+    frames: Vec<Vec<u8>>,
+    fit: u8,
+    scene: u16,
+    light: u8,
+    group: String,
     id: String,
     start: f64,
     available: f64,
@@ -256,6 +263,7 @@ pub async fn create_plan(
     cfg: &VideoConfig,
     assets: &[VideoAsset],
     topic: &str,
+    usage: &HashMap<String, (usize, i64)>,
 ) -> Result<VideoPlan, String> {
     let music = assets
         .iter()
@@ -265,25 +273,7 @@ pub async fn create_plan(
     if target < 1. {
         return Err("音乐太短".into());
     }
-    let pcm = sample(
-        cfg,
-        music,
-        0.,
-        target,
-        &["-vn", "-ac", "1", "-ar", "8000", "-f", "s16le"],
-    )
-    .await;
-    if pcm.is_empty() {
-        return Err("无法解码授权音乐".into());
-    }
-    let energy: Vec<_> = pcm
-        .chunks_exact(800)
-        .map(|b| {
-            b.chunks_exact(2)
-                .map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() as f64)
-                .sum::<f64>()
-        })
-        .collect();
+    let energy = music_energy(cfg, music, target).await?;
     let mut shots = Vec::new();
     for asset in assets
         .iter()
@@ -311,8 +301,9 @@ pub async fn create_plan(
         )
         .await;
         let frames: Vec<_> = raw.chunks_exact(36 * 64).collect();
-        for (i, group) in frames.chunks(8).enumerate() {
-            let start = base + i as f64 * 4.;
+        for (from, to) in scene_ranges(&frames, cfg.edit_mode) {
+            let group = &frames[from..to];
+            let start = base + from as f64 * 0.5;
             let available = if image {
                 length
             } else {
@@ -320,7 +311,24 @@ pub async fn create_plan(
             };
             let score = group.iter().map(|f| quality(f)).sum::<f64>() / group.len() as f64;
             if available >= 1. && score > 0.5 && quality(group[0]) > 0. {
+                let (fit, scene) = super::library::affinity(asset, cfg, topic);
+                let light = (group[group.len() / 2]
+                    .iter()
+                    .map(|v| *v as usize)
+                    .sum::<usize>()
+                    / group[0].len()) as u8;
                 shots.push(Shot {
+                    motion: group.windows(2).map(|w| distance(w[0], w[1])).sum::<f64>()
+                        / (group.len().saturating_sub(1).max(1) as f64),
+                    frames: group.iter().map(|f| f.to_vec()).collect(),
+                    fit,
+                    scene,
+                    light,
+                    group: cfg
+                        .catalog
+                        .get(&asset.id)
+                        .map(|e| e.group.clone())
+                        .unwrap_or_default(),
                     id: asset.id.clone(),
                     start,
                     available,
@@ -340,60 +348,20 @@ pub async fn create_plan(
         }
     }
     shots.sort_by(|a, b| b.score.total_cmp(&a.score));
-    let mut chosen: Vec<Shot> = Vec::new();
-    let mut clips = Vec::new();
-    let mut elapsed = 0.;
-    while !shots.is_empty() && clips.len() < 20 && target - elapsed >= 1. {
-        let want_photo = clips.len() % 3 != 2;
-        let idx = shots
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, s)| {
-                (
-                    s.image != want_photo,
-                    chosen.last().is_some_and(|c| c.id == s.id),
-                    chosen.iter().any(|c| c.id == s.id),
-                )
-            })
-            .unwrap()
-            .0;
-        let shot = shots.remove(idx);
-        if chosen.iter().any(|c| {
-            c.frame
-                .iter()
-                .zip(&shot.frame)
-                .map(|(a, b)| a.abs_diff(*b) as usize)
-                .sum::<usize>()
-                < 5 * shot.frame.len()
-        }) {
-            continue;
-        }
-        let still_at = (!shot.image && want_photo).then_some(shot.best);
-        let photo = shot.image || still_at.is_some();
-        let remaining = target - elapsed;
-        let max = remaining.min(if photo { 3.5 } else { shot.available.min(1.8) });
-        let ideal = if photo {
-            [2.4, 2.85, 2.6][clips.len() % 3]
+    let (clips, elapsed) = if cfg.edit_mode == EditMode::Quick {
+        quick_cut(shots, target, &energy, cfg, usage)
+    } else {
+        let variants = if cfg.edit_mode == EditMode::Director {
+            3
         } else {
-            1.45
+            1
         };
-        let duration = if remaining <= max {
-            max
-        } else {
-            (cut_at(&energy, elapsed + ideal) - elapsed).clamp(1., max)
-        };
-        let start = if photo { 0. } else { shot.start };
-        clips.push(VideoClip {
-            asset_id: shot.id.clone(),
-            start_seconds: start,
-            end_seconds: start + duration,
-            still_at,
-            caption: String::new(),
-            focus_x: None,
-        });
-        elapsed += duration;
-        chosen.push(shot);
-    }
+        (0..variants)
+            .map(|v| fine_cut(&shots, target, &energy, cfg, usage, v))
+            .max_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(clips, time, _)| (clips, time))
+            .unwrap_or_default()
+    };
     if clips.is_empty() {
         return Err("未找到可用镜头，请检查 FFmpeg、素材曝光和时长".into());
     }
@@ -443,4 +411,422 @@ fn repeated_agent_title_is_replaced_by_an_unused_local_title() {
     avoid_repeated_title(&mut plan, "天空与沿途人文", &recent);
     assert!(!recent.contains(&plan.title));
     assert_eq!(plan.description, "云从画面上经过。");
+}
+
+fn quick_cut(
+    mut shots: Vec<Shot>,
+    target: f64,
+    energy: &[f64],
+    cfg: &VideoConfig,
+    usage: &HashMap<String, (usize, i64)>,
+) -> (Vec<VideoClip>, f64) {
+    let mut chosen: Vec<Shot> = Vec::new();
+    let mut clips = Vec::new();
+    let mut elapsed = 0.;
+    while !shots.is_empty() && clips.len() < 20 && target - elapsed >= 1. {
+        let want_photo = clips.len() % 3 != 2;
+        let idx = shots
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, s)| {
+                (
+                    s.fit == 0,
+                    chosen.iter().any(|c| c.id == s.id),
+                    std::cmp::Reverse(s.fit),
+                    chosen
+                        .last()
+                        .is_some_and(|c| c.light.abs_diff(s.light) > 75),
+                    chosen.last().is_some_and(|c| {
+                        (s.group.is_empty() || s.group != c.group) && (c.scene & s.scene & 255) == 0
+                    }),
+                    std::cmp::Reverse((s.score.min(30.) / 4.) as u8),
+                    usage.get(&s.id).copied().unwrap_or_default(),
+                    s.image != want_photo,
+                    chosen.last().is_some_and(|c| c.id == s.id),
+                )
+            })
+            .unwrap()
+            .0;
+        let shot = shots.remove(idx);
+        if cfg.auto_select_assets && shot.fit == 0 && !chosen.is_empty() && chosen[0].fit > 0 {
+            break;
+        }
+        if chosen.iter().any(|c| {
+            c.frame
+                .iter()
+                .zip(&shot.frame)
+                .map(|(a, b)| a.abs_diff(*b) as usize)
+                .sum::<usize>()
+                < 5 * shot.frame.len()
+        }) {
+            continue;
+        }
+        let still_at = (!shot.image && want_photo).then_some(shot.best);
+        let photo = shot.image || still_at.is_some();
+        let remaining = target - elapsed;
+        let max = remaining.min(if photo { 3.5 } else { shot.available.min(1.8) });
+        let ideal = if photo {
+            [2.4, 2.85, 2.6][clips.len() % 3]
+        } else {
+            1.45
+        };
+        let duration = if remaining <= max {
+            max
+        } else {
+            (cut_at(energy, elapsed + ideal) - elapsed).clamp(1., max)
+        };
+        let start = if photo { 0. } else { shot.start };
+        clips.push(VideoClip {
+            asset_id: shot.id.clone(),
+            start_seconds: start,
+            end_seconds: start + duration,
+            still_at,
+            caption: String::new(),
+            focus_x: None,
+        });
+        elapsed += duration;
+        chosen.push(shot);
+    }
+    (clips, elapsed)
+}
+
+fn scene_ranges(frames: &[&[u8]], mode: EditMode) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut begin = 0;
+    for i in 1..=frames.len() {
+        let cut =
+            i < frames.len() && mode != EditMode::Quick && distance(frames[i - 1], frames[i]) > 34.;
+        if cut || i == frames.len() || i - begin == 8 {
+            // Keep a half-second guard before a detected edit at 2 fps.
+            let end = if cut { i - 1 } else { i };
+            if end > begin {
+                ranges.push((begin, end));
+            }
+            begin = i;
+        }
+    }
+    ranges
+}
+
+fn distance(a: &[u8], b: &[u8]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| x.abs_diff(*y) as f64)
+        .sum::<f64>()
+        / a.len().max(1) as f64
+}
+
+// Compare temporal samples as well as the centre, so a moving wave alone
+// does not turn an otherwise identical view into a new scene.
+fn similar(a: &Shot, b: &Shot) -> bool {
+    let limit = if a.id == b.id { 22. } else { 9. };
+    distance(&a.frame, &b.frame) < limit
+        || (distance(&a.frames[0], &b.frames[0])
+            + distance(a.frames.last().unwrap(), b.frames.last().unwrap()))
+            < limit * 2.
+}
+
+fn fine_cut(
+    shots: &[Shot],
+    target: f64,
+    energy: &[f64],
+    cfg: &VideoConfig,
+    usage: &HashMap<String, (usize, i64)>,
+    variant: usize,
+) -> (Vec<VideoClip>, f64, f64) {
+    let mut chosen: Vec<&Shot> = Vec::new();
+    let mut clips = Vec::new();
+    let mut elapsed = 0.;
+    let mut merit = 0.;
+    while target - elapsed >= 1. && clips.len() < 20 {
+        let remaining = target - elapsed;
+        let last = chosen.last().copied();
+        let closing = remaining <= 4.01;
+        let mut options: Vec<_> = shots
+            .iter()
+            .filter(|s| {
+                !(cfg.auto_select_assets && s.fit == 0 && chosen.first().is_some_and(|c| c.fit > 0))
+                    && !chosen.iter().any(|c| similar(c, s))
+            })
+            .collect();
+        let rank = |s: &Shot| {
+            let repeated = chosen.iter().filter(|c| c.id == s.id).count();
+            let mut score = s.score.min(28.) + s.fit.min(5) as f64 * 5. + s.available * 2.
+                - repeated as f64 * 45.
+                - usage.get(&s.id).map_or(0., |u| u.0.min(5) as f64);
+            if let Some(prev) = last {
+                score -= prev.light.abs_diff(s.light) as f64 * 0.09;
+                if prev.id == s.id {
+                    score -= 90.;
+                }
+                if !s.group.is_empty() && prev.group == s.group {
+                    score -= 9.;
+                }
+                if (prev.motion - s.motion).abs() > 5. {
+                    score += 4.;
+                }
+            }
+            if closing {
+                score -= s.motion.min(35.) * 0.45;
+            } else if chosen.is_empty() {
+                score += s.motion.min(20.) * [0.45, 0.9, 0.1][variant];
+            }
+            if s.motion > 42. {
+                score -= 14.;
+            }
+            score
+        };
+        if closing
+            && options
+                .iter()
+                .any(|s| s.available >= remaining && !chosen.iter().any(|c| c.id == s.id))
+        {
+            options.retain(|s| s.available >= remaining);
+        }
+        options.sort_by(|a, b| rank(b).total_cmp(&rank(a)));
+        let Some(&shot) = options.first() else { break };
+        // Reserve enough time to reach target with the remaining distinct sources.
+        let mut reserve = vec![shot];
+        let mut capacity = 0.;
+        let mut longest = options.clone();
+        longest.sort_by(|a, b| b.available.total_cmp(&a.available));
+        for other in longest {
+            if reserve.len() >= 20 - clips.len() || capacity >= remaining {
+                break;
+            }
+            if reserve
+                .iter()
+                .any(|s| s.id == other.id || similar(s, other))
+            {
+                continue;
+            }
+            reserve.push(other);
+            capacity += other.available;
+        }
+        let max = shot.available.min(remaining);
+        let avg = remaining / (20 - clips.len()) as f64;
+        let pace: f64 = if shot.motion > 15. {
+            1.65
+        } else if shot.motion > 5. {
+            2.35
+        } else {
+            3.05
+        };
+        let ideal = (pace * [1., 0.8, 1.18][variant])
+            .max(avg)
+            .max(remaining - capacity)
+            .min(max);
+        let mut len = if remaining <= max + 0.001 || ideal >= max - 0.05 {
+            max
+        } else {
+            (cut_at(energy, elapsed + ideal) - elapsed)
+                .clamp((remaining - capacity).clamp(1., max), max)
+        };
+        if remaining > len && remaining - len < 1. && remaining > 2. {
+            len = remaining - 1.;
+        }
+        len = ((len * 30.).round() / 30.).min(max);
+        // Slide the trim window through the shot and avoid blurred endpoints and abrupt internal cuts.
+        let span = ((len * 2.).ceil() as usize).clamp(1, shot.frames.len());
+        let window_score = |w: &[Vec<u8>]| {
+            let sharp = w.iter().map(|f| quality(f)).sum::<f64>() / w.len() as f64;
+            let jump = w
+                .windows(2)
+                .map(|p| distance(&p[0], &p[1]))
+                .fold(0., f64::max);
+            sharp - (jump - 32.).max(0.) * 0.5
+        };
+        let offset = shot
+            .frames
+            .windows(span)
+            .enumerate()
+            .max_by(|(_, a), (_, b)| window_score(a).total_cmp(&window_score(b)))
+            .unwrap()
+            .0;
+        let start = shot.start + (offset as f64 * 0.5).min((shot.available - len).max(0.));
+        clips.push(VideoClip {
+            asset_id: shot.id.clone(),
+            start_seconds: start,
+            end_seconds: start + len,
+            still_at: None,
+            caption: String::new(),
+            focus_x: None,
+        });
+        merit += rank(shot);
+        elapsed += len;
+        chosen.push(shot);
+    }
+    // Compare cyclic starts and closing shots. Keep trims intact and avoid
+    // placing two excerpts from the same source next to one another.
+    let mut order: Vec<_> = (0..clips.len()).collect();
+    let mut best = f64::NEG_INFINITY;
+    for start in 0..clips.len() {
+        let mut candidate: Vec<_> = (0..clips.len()).collect();
+        candidate.rotate_left(start);
+        let last = clips.len() - 1;
+        for end in (0..=last).rev() {
+            candidate.swap(end, last);
+            let mut value = 0.;
+            let mut at = 0.;
+            for pair in candidate.windows(2) {
+                let (a, b) = (chosen[pair[0]], chosen[pair[1]]);
+                if a.id == b.id {
+                    value -= 80.;
+                }
+                value -= a.light.abs_diff(b.light) as f64 * 0.025;
+                at += clips[pair[0]].end_seconds - clips[pair[0]].start_seconds;
+                value -= (cut_at(energy, at) - at).abs() * 2.;
+            }
+            let closing = &clips[candidate[last]];
+            let seconds = closing.end_seconds - closing.start_seconds;
+            value -= (2.6 - seconds).max(0.) * 8. + chosen[candidate[last]].motion.min(30.) * 0.14;
+            if candidate[0] != 0 {
+                value -= 2.;
+            }
+            if value > best {
+                best = value;
+                order.clone_from(&candidate);
+            }
+            candidate.swap(end, last);
+        }
+    }
+    let clips: Vec<_> = order.into_iter().map(|i| clips[i].clone()).collect();
+    let score = merit / clips.len().max(1) as f64 - 30. * (target - elapsed).abs() + best;
+    (clips, elapsed, score)
+}
+
+async fn music_energy(
+    cfg: &VideoConfig,
+    music: &VideoAsset,
+    target: f64,
+) -> Result<Vec<f64>, String> {
+    let pcm = sample(
+        cfg,
+        music,
+        0.,
+        target,
+        &["-vn", "-ac", "1", "-ar", "8000", "-f", "s16le"],
+    )
+    .await;
+    if pcm.is_empty() {
+        return Err("无法解码授权音乐".into());
+    }
+    let energy: Vec<f64> = pcm
+        .chunks_exact(800)
+        .map(|b| {
+            b.chunks_exact(2)
+                .map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() as f64)
+                .sum::<f64>()
+        })
+        .collect();
+    Ok(energy)
+}
+
+// Move a boundary without changing the length of the sequence or extending a source.
+pub async fn sync_order(cfg: &VideoConfig, assets: &[VideoAsset], plan: &mut VideoPlan) {
+    if cfg.edit_mode == EditMode::Quick {
+        return;
+    }
+    let Some(music) = assets
+        .iter()
+        .find(|a| Some(&a.id) == cfg.bgm_asset_id.as_ref())
+    else {
+        return;
+    };
+    let Ok(energy) = music_energy(cfg, music, cfg.duration_seconds as f64).await else {
+        return;
+    };
+    let mut cursor = 0.;
+    for i in 1..plan.clips.len() {
+        let (left, right) = plan.clips.split_at_mut(i);
+        let a = &mut left[i - 1];
+        let b = &mut right[0];
+        let da = a.end_seconds - a.start_seconds;
+        let db = b.end_seconds - b.start_seconds;
+        let at = cursor + da;
+        let shift = (cut_at(&energy, at) * 30.).round() / 30. - at;
+        let cap = |c: &VideoClip| {
+            assets
+                .iter()
+                .find(|x| x.id == c.asset_id)
+                .map(|x| {
+                    if x.kind == AssetKind::Image {
+                        8.
+                    } else {
+                        x.duration.unwrap_or_default()
+                    }
+                })
+                .unwrap_or_default()
+        };
+        if da + shift >= 1.
+            && db - shift >= 1.
+            && a.end_seconds + shift <= cap(a)
+            && b.end_seconds - shift <= cap(b)
+            && da + shift <= 4.
+            && db - shift <= 4.
+        {
+            a.end_seconds += shift;
+            b.end_seconds -= shift;
+        }
+        cursor += a.end_seconds - a.start_seconds;
+    }
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+    #[test]
+    fn cuts_do_not_bridge_unrelated_scenes() {
+        let frames: Vec<&[u8]> = vec![&[24]; 5]
+            .into_iter()
+            .chain(vec![&[160]; 5])
+            .map(|v| v.as_slice())
+            .collect();
+        assert_eq!(scene_ranges(&frames, EditMode::Fine), vec![(0, 4), (5, 10)]);
+        assert_eq!(
+            scene_ranges(&frames, EditMode::Quick),
+            vec![(0, 8), (8, 10)]
+        );
+    }
+    #[test]
+    fn local_cut_preserves_motion_and_variety() {
+        let shots: Vec<_> = [("a", 40), ("copy", 42), ("b", 100), ("c", 170)]
+            .into_iter()
+            .map(|(id, v)| Shot {
+                motion: 3.,
+                frames: vec![vec![v; 16]; 8],
+                fit: 1,
+                scene: 0,
+                light: v,
+                group: String::new(),
+                id: id.into(),
+                start: 1.,
+                available: 4.,
+                score: 10.,
+                image: false,
+                best: 2.,
+                frame: vec![v; 16],
+            })
+            .collect();
+        let (clips, seconds, _) = fine_cut(
+            &shots,
+            12.,
+            &[],
+            &Default::default(),
+            &Default::default(),
+            0,
+        );
+        assert_eq!(clips.len(), 3);
+        assert_eq!(seconds, 12.);
+        assert!(clips
+            .iter()
+            .all(|c| c.still_at.is_none() && c.start_seconds >= 1. && c.end_seconds <= 5.));
+    }
+    #[test]
+    fn quiet_music_keeps_timing_and_nearby_onsets_snap() {
+        let mut e = vec![0.; 80];
+        assert_eq!(cut_at(&e, 2.), 2.);
+        e[43] = 20.;
+        assert_eq!(cut_at(&e, 2.), 2.15);
+    }
 }

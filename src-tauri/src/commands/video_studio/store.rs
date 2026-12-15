@@ -280,9 +280,10 @@ pub async fn scan(app: &AppHandle, config: &VideoConfig) -> Result<Vec<VideoAsse
     let result = scan_inner(app, config, &mut skipped, &mut overflow).await;
     *SYNC_STATUS.lock() = match &result {
         Ok(items) => format!(
-            "{} · 已索引 {} 项 · {} 份重复 · {} 项待解析 · {} 项超出上限",
+            "{} · 已索引 {} 项 · BGM {} 首 · {} 份重复 · {} 项待解析 · {} 项超出上限",
             chrono::Local::now().format("%H:%M:%S"),
             items.len(),
+            items.iter().filter(|a| a.kind == AssetKind::Audio).count(),
             items.iter().filter(|a| a.duplicate_of.is_some()).count(),
             skipped,
             overflow
@@ -303,16 +304,37 @@ async fn scan_inner(
         write_json(&assets_path(app)?, &Vec::<VideoAsset>::new())?;
         return Ok(Vec::new());
     }
+    let assets = index_directory(
+        config,
+        cached_assets(app),
+        remembered_sources(app),
+        skipped,
+        overflow,
+    )
+    .await?;
+    if self::config(app).source_dir != config.source_dir {
+        return Err("扫描期间素材目录已变更".into());
+    }
+    if serde_json::to_value(&assets).ok() != serde_json::to_value(cached_assets(app)).ok() {
+        write_json(&assets_path(app)?, &assets)?;
+    }
+    Ok(assets)
+}
+
+async fn index_directory(
+    config: &VideoConfig,
+    cached: Vec<VideoAsset>,
+    remembered: Vec<VideoAsset>,
+    skipped: &mut usize,
+    overflow: &mut usize,
+) -> Result<Vec<VideoAsset>, String> {
     let root = PathBuf::from(&config.source_dir)
         .canonicalize()
         .map_err(|e| format!("无法访问夸克同步目录：{e}"))?;
     if !root.is_dir() {
         return Err("夸克素材位置必须是文件夹".into());
     }
-    let cache: HashMap<_, _> = cached_assets(app)
-        .into_iter()
-        .map(|a| (a.path.clone(), a))
-        .collect();
+    let cache: HashMap<_, _> = cached.into_iter().map(|a| (a.path.clone(), a)).collect();
     let mut relative = Vec::new();
     collect(&root, &root, 0, &mut relative)
         .map_err(|e| format!("目录读取不完整，保留上次索引：{e}"))?;
@@ -321,7 +343,7 @@ async fn scan_inner(
     relative.sort_by_cached_key(|p| {
         std::cmp::Reverse(fs::metadata(root.join(p)).and_then(|m| m.modified()).ok())
     });
-    let sources: HashMap<String, VideoAsset> = remembered_sources(app)
+    let sources: HashMap<String, VideoAsset> = remembered
         .into_iter()
         .map(|asset| (asset.path.clone(), asset))
         .collect();
@@ -454,12 +476,6 @@ async fn scan_inner(
         assets.push(asset);
     }
     assets.sort_by(|a, b| b.modified.cmp(&a.modified));
-    if self::config(app).source_dir != config.source_dir {
-        return Err("扫描期间素材目录已变更".into());
-    }
-    if serde_json::to_value(&assets).ok() != serde_json::to_value(cached_assets(app)).ok() {
-        write_json(&assets_path(app)?, &assets)?;
-    }
     Ok(assets)
 }
 
@@ -510,6 +526,13 @@ pub fn ensure_music(
         .any(|a| a.kind == AssetKind::Audio && Some(&a.id) == config.bgm_asset_id.as_ref())
     {
         return Ok(());
+    }
+    if config
+        .bgm_asset_id
+        .as_deref()
+        .is_some_and(|id| id != "builtin-valley-v1")
+    {
+        return Err("已选 BGM 不存在或无法解析，请刷新素材后重新选择音乐".into());
     }
     let bytes = include_bytes!("valley.mp3");
     let path = dir.join("builtin-valley-v1.mp3");
@@ -634,4 +657,102 @@ fn cleanup_keeps_sources_and_recent_frames() {
     fs::remove_dir(vision).unwrap();
     fs::remove_dir(job).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+
+#[cfg(test)]
+mod music_tests {
+    use super::*;
+
+    #[test]
+    fn missing_music_does_not_silently_change_the_soundtrack() {
+        let mut cfg = VideoConfig {
+            bgm_asset_id: Some("missing".into()),
+            ..Default::default()
+        };
+        assert!(ensure_music(&std::env::temp_dir(), &mut cfg, &mut vec![])
+            .unwrap_err()
+            .contains("BGM"));
+    }
+
+    #[tokio::test]
+    async fn nested_audio_can_be_selected_and_reloaded() {
+        let Ok(ffmpeg_path) = std::env::var("GOLDEARTH_TEST_FFMPEG") else {
+            return;
+        };
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let folder = root.join("旅行精选/03_BGM");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("轻快旅行.MP3"), include_bytes!("valley.mp3")).unwrap();
+        let mut cfg = VideoConfig {
+            source_dir: display_path(&root),
+            ffmpeg_path,
+            ..Default::default()
+        };
+        let mut items = index_directory(&cfg, vec![], vec![], &mut 0, &mut 0)
+            .await
+            .unwrap();
+        assert_eq!(items.len(), 1);
+        let track = items[0].clone();
+        assert!(track.kind == AssetKind::Audio && track.has_audio && track.duration > Some(1.));
+        cfg.bgm_asset_id = Some(track.id.clone());
+        cfg = serde_json::from_str::<VideoConfig>(&serde_json::to_string(&cfg).unwrap())
+            .unwrap()
+            .normalized();
+        items = index_directory(&cfg, items, vec![], &mut 0, &mut 0)
+            .await
+            .unwrap();
+        ensure_music(&root, &mut cfg, &mut items).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, track.id);
+        assert_eq!(cfg.bgm_asset_id, Some(track.id));
+        fs::remove_file(folder.join("轻快旅行.MP3")).unwrap();
+        fs::remove_dir(folder).unwrap();
+        fs::remove_dir(root.join("旅行精选")).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an explicit local video studio directory"]
+    async fn inspect_local_music_index() {
+        let root = PathBuf::from(std::env::var("GOLDEARTH_INSPECT_STUDIO").unwrap());
+        let cfg: VideoConfig = read_json(&root.join("config.json"), Default::default()).unwrap();
+        let old = read_json(&root.join("assets.json"), vec![]).unwrap();
+        let sources = read_json(&root.join("online-sources.json"), vec![]).unwrap();
+        let mut skipped = 0;
+        let assets = index_directory(&cfg, old, sources, &mut skipped, &mut 0)
+            .await
+            .unwrap();
+        let tracks: Vec<_> = assets
+            .iter()
+            .filter(|a| a.kind == AssetKind::Audio)
+            .collect();
+        println!(
+            "{} tracks, {} total, {} skipped",
+            tracks.len(),
+            assets.len(),
+            skipped
+        );
+        for track in &tracks {
+            println!("{} {:?}", track.name, track.duration);
+            let mut selected = cfg.clone();
+            selected.bgm_asset_id = Some(track.id.clone());
+            let mut batch = assets.clone();
+            ensure_music(&root, &mut selected, &mut batch).unwrap();
+            assert_eq!(
+                super::super::planner::apply_bgm(
+                    &mut Default::default(),
+                    &batch,
+                    selected.bgm_asset_id.as_deref()
+                )
+                .unwrap()
+                .id,
+                track.id
+            );
+        }
+        assert!(!tracks.is_empty());
+        let out =
+            std::env::temp_dir().join(format!("goldearth-music-{}.json", uuid::Uuid::new_v4()));
+        write_json(&out, &assets).unwrap();
+        println!("Index: {}", out.display());
+    }
 }

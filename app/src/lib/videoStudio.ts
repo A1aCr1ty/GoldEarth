@@ -2,7 +2,13 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export type AssetKind = "video" | "image" | "audio";
 
+export interface CatalogEntry {alias:string;group:string;removed:boolean}
+export interface CloudResult {items:{folder:string;name:string;kind:"image"|"video";size:number}[];remaining:number;scanned:number}
 export interface VideoConfig {
+  editMode: "quick" | "fine" | "director";
+  naturalAudio: boolean;
+  colorMatch: boolean;
+  catalog?:Record<string,CatalogEntry>;
   quarkShare?: string;
   sourceDir: string;
   ffmpegPath: string;
@@ -91,7 +97,7 @@ export interface VideoJob {
 
 export interface VideoSnapshot {
   mailAuthorized: boolean;
-  quarkStatus?: string;
+
   syncStatus: string;
   config: VideoConfig;
   assets: VideoAsset[];
@@ -220,7 +226,8 @@ export function filterLibrary(assets: VideoAsset[], usage: Map<string,number>, s
   return matches;
 }
 
-export const quarkSync = (login: boolean) => invoke<void>("video_studio_quark", { login });
+export const quarkSync = (login:boolean,query="风景",kind="all",more=false) => invoke<CloudResult>("video_studio_quark",{login,query,kind,more});
+export const editCatalog=(asset:VideoAsset,entry:CatalogEntry|null)=>invoke<VideoSnapshot>("video_studio_catalog",{id:asset.id,modified:asset.modified,entry,recycleFile:entry===null});
 
 
 // Keep the original clip indices until export so repeated assets have independent previews.

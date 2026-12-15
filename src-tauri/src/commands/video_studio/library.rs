@@ -39,20 +39,99 @@ pub fn usage(jobs: &[VideoJob]) -> HashMap<String, (usize, i64)> {
     }
     map
 }
+// Metadata narrows the 36-shot analysis window. Unknown files remain eligible.
+const SCENES: &[&[&str]] = &[
+    &[
+        "海边", "海岸", "沙滩", "海浪", "海岛", "大海", "海滩", "海面", "海湾", "ocean", "beach",
+    ],
+    &["日落", "落日", "夕阳", "晚霞", "黄昏", "暮色", "sunset"],
+    &["晨光", "日出", "清晨", "朝霞", "黎明", "sunrise"],
+    &[
+        "山峰", "雪山", "峡谷", "山脉", "山川", "山顶", "高山", "mountain",
+    ],
+    &["湖泊", "湖面", "湖畔", "河流", "瀑布", "溪流", "lake"],
+    &["天空", "云海", "云层", "蓝天", "星空", "sky"],
+    &["森林", "树林", "草原", "草地", "树木", "林间", "forest"],
+    &[
+        "城市", "街道", "街头", "建筑", "古镇", "古城", "人文", "city",
+    ],
+    &[
+        "旅行",
+        "风景",
+        "旅游",
+        "旅途",
+        "风光",
+        "景色",
+        "航拍",
+        "自然",
+        "landscape",
+    ],
+    &[
+        "游戏",
+        "动漫",
+        "二次元",
+        "英雄联盟",
+        "lol壁纸",
+        "原神",
+        "源计划",
+        "光明哨兵",
+        "破败军团",
+    ],
+];
+fn scenes(text: &str) -> u16 {
+    SCENES.iter().enumerate().fold(0, |mask, (i, words)| {
+        if words.iter().any(|word| text.contains(word)) {
+            mask | (1 << i)
+        } else {
+            mask
+        }
+    })
+}
+pub fn affinity(a: &VideoAsset, cfg: &VideoConfig, topic: &str) -> (u8, u16) {
+    let entry = cfg.catalog.get(&a.id);
+    let meta = format!(
+        "{} {} {} {}",
+        a.name,
+        a.path,
+        entry.map_or("", |e| e.group.as_str()),
+        entry.map_or("", |e| e.alias.as_str())
+    )
+    .to_lowercase();
+    let topic = topic.to_lowercase();
+    let intent = scenes(&topic);
+    let scene = scenes(&meta);
+    let exact = topic
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|t| t.chars().count() >= 2 && meta.contains(t));
+    let common = (intent & scene & 0xff).count_ones() as u8;
+    let conflict = intent & 511 != 0 && intent & 512 == 0 && scene & 512 != 0;
+    let fit = if conflict {
+        0
+    } else if exact || common > 0 {
+        4 + common
+    } else if intent & scene != 0 {
+        3
+    } else {
+        2
+    };
+    (fit, scene)
+}
+
 pub fn rank(visuals: &mut Vec<VideoAsset>, jobs: &[VideoJob], cfg: &VideoConfig, automatic: bool) {
     let counts = usage(jobs);
     let mut seen = HashSet::new();
     visuals.sort_by_key(|a| a.duplicate_of.is_some());
     visuals.retain(|a| a.digest.as_ref().is_none_or(|d| seen.insert(d.clone())));
-    if automatic && !cfg.quark_share.is_empty() {
-        visuals.retain(|a| !counts.contains_key(&a.id));
-    }
+    let relevance: HashMap<_, _> = visuals
+        .iter()
+        .map(|a| (a.id.clone(), affinity(a, cfg, &cfg.topic).0))
+        .collect();
     visuals.sort_by_key(|a| {
         let (count, last) = counts.get(&a.id).copied().unwrap_or_default();
         (
-            count > 0,
-            a.kind != AssetKind::Image,
+            std::cmp::Reverse(relevance[&a.id]),
             count,
+            a.kind != AssetKind::Image,
             last,
             a.height < a.width,
             a.height.unwrap_or_default() < 1080,
@@ -73,7 +152,8 @@ pub fn rank(visuals: &mut Vec<VideoAsset>, jobs: &[VideoJob], cfg: &VideoConfig,
             })
             .unwrap_or(0);
         for tier in visuals.chunk_by_mut(|a, b| {
-            a.kind == b.kind
+            relevance[&a.id] == relevance[&b.id]
+                && a.kind == b.kind
                 && counts.get(&a.id) == counts.get(&b.id)
                 && (a.height < a.width) == (b.height < b.width)
                 && (a.height >= Some(1080)) == (b.height >= Some(1080))
@@ -85,7 +165,10 @@ pub fn rank(visuals: &mut Vec<VideoAsset>, jobs: &[VideoJob], cfg: &VideoConfig,
         if cfg.auto_select_assets && visuals[..36].iter().all(|a| a.kind == AssetKind::Image) {
             let mut pos = 24;
             for i in 36..visuals.len() {
-                if visuals[i].kind == AssetKind::Video && !counts.contains_key(&visuals[i].id) {
+                if visuals[i].kind == AssetKind::Video
+                    && relevance[&visuals[i].id] >= relevance[&visuals[pos].id]
+                    && !counts.contains_key(&visuals[i].id)
+                {
                     visuals.swap(i, pos);
                     pos += 1;
                     if pos == 36 {
@@ -236,7 +319,8 @@ mod tests {
             },
             true,
         );
-        assert_eq!(restricted.len(), 1);
+        assert_eq!(restricted.len(), 2);
+        assert_eq!(restricted[1].id, "0");
         assert_eq!(restricted[0].id, "1");
         assert_eq!(all.last().unwrap().id, "0");
         rank(&mut all, &jobs, &cfg, true);
