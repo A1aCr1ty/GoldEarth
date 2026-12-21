@@ -20,10 +20,17 @@ pub fn mark_duplicate(a: &mut VideoAsset, seen: &mut HashMap<String, String>) {
     }
 }
 
-// (number of distinct completed works, most recent use in epoch seconds)
-pub fn usage(jobs: &[VideoJob]) -> HashMap<String, (usize, i64)> {
-    let mut map: HashMap<String, (usize, i64)> = HashMap::new();
-    for j in jobs.iter().filter(|j| j.status == "ready") {
+// Newest first. The most recent five works get decreasing cooldown priority.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Usage {
+    cooldown: usize,
+    pub count: usize,
+    last: i64,
+}
+
+pub fn usage(jobs: &[VideoJob]) -> HashMap<String, Usage> {
+    let mut map: HashMap<String, Usage> = HashMap::new();
+    for (age, j) in jobs.iter().filter(|j| j.status == "ready").enumerate() {
         let Some(plan) = &j.plan else { continue };
         let date = chrono::DateTime::parse_from_rfc3339(&j.created_at)
             .map(|t| t.timestamp())
@@ -32,8 +39,9 @@ pub fn usage(jobs: &[VideoJob]) -> HashMap<String, (usize, i64)> {
         for c in &plan.clips {
             if used.insert(&c.asset_id) {
                 let stat = map.entry(c.asset_id.clone()).or_default();
-                stat.0 += 1;
-                stat.1 = stat.1.max(date);
+                stat.cooldown = stat.cooldown.max(5usize.saturating_sub(age));
+                stat.count += 1;
+                stat.last = stat.last.max(date);
             }
         }
     }
@@ -127,40 +135,31 @@ pub fn rank(visuals: &mut Vec<VideoAsset>, jobs: &[VideoJob], cfg: &VideoConfig,
         .map(|a| (a.id.clone(), affinity(a, cfg, &cfg.topic).0))
         .collect();
     visuals.sort_by_key(|a| {
-        let (count, last) = counts.get(&a.id).copied().unwrap_or_default();
+        let history = counts.get(&a.id).copied().unwrap_or_default();
         (
+            relevance[&a.id] == 0,
+            history,
             std::cmp::Reverse(relevance[&a.id]),
-            count,
             a.kind != AssetKind::Image,
-            last,
             a.height < a.width,
             a.height.unwrap_or_default() < 1080,
             std::cmp::Reverse(a.modified.clone()),
         )
     });
-    if automatic && cfg.auto_manage_assets {
-        visuals.truncate(cfg.asset_pool_target as usize);
-    }
     if automatic && visuals.len() > 36 {
-        // Rotate the analysis window within each equally used tier, even for tied timestamps.
-        let seed = jobs
-            .iter()
-            .find(|j| j.status == "ready")
-            .map(|j| {
-                j.id.bytes()
-                    .fold(0usize, |n, b| n.wrapping_mul(31).wrapping_add(b as usize))
-            })
-            .unwrap_or(0);
+        use std::hash::{Hash, Hasher};
+        let seed = jobs.iter().find(|j| j.status == "ready").map(|j| &j.id);
         for tier in visuals.chunk_by_mut(|a, b| {
             relevance[&a.id] == relevance[&b.id]
-                && a.kind == b.kind
                 && counts.get(&a.id) == counts.get(&b.id)
                 && (a.height < a.width) == (b.height < b.width)
                 && (a.height >= Some(1080)) == (b.height >= Some(1080))
         }) {
-            if tier.len() > 36 {
-                tier.rotate_left(seed % tier.len());
-            }
+            tier.sort_by_cached_key(|a| {
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                (seed, &a.id).hash(&mut hash);
+                hash.finish()
+            });
         }
         if cfg.auto_select_assets && visuals[..36].iter().all(|a| a.kind == AssetKind::Image) {
             let mut pos = 24;
@@ -177,6 +176,9 @@ pub fn rank(visuals: &mut Vec<VideoAsset>, jobs: &[VideoJob], cfg: &VideoConfig,
                 }
             }
         }
+    }
+    if automatic && cfg.auto_manage_assets {
+        visuals.truncate(cfg.asset_pool_target as usize);
     }
 }
 
@@ -300,7 +302,7 @@ mod tests {
             ..Default::default()
         });
         let jobs = vec![job];
-        assert_eq!(usage(&jobs)["0"].0, 1);
+        assert_eq!(usage(&jobs)["0"].count, 1);
         let cfg = VideoConfig {
             auto_manage_assets: true,
             asset_pool_target: 50,

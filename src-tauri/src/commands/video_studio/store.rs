@@ -76,7 +76,7 @@ pub fn config(app: &AppHandle) -> VideoConfig {
 pub fn save_config(app: &AppHandle, config: VideoConfig) -> Result<VideoConfig, String> {
     let mut config = config.normalized();
     if config.mail_enabled && !super::delivery::valid(&config.mail_address) {
-        return Err("请填写有效的 Gmail 地址".into());
+        return Err("请填写有效的 QQ、163 或 Gmail 邮箱地址".into());
     }
     if config.bgm_asset_id.as_deref() == Some("picked-audio") {
         let path = config

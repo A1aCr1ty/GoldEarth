@@ -58,6 +58,8 @@ pub async fn video_studio_catalog(
 pub(crate) mod media;
 mod model;
 mod planner;
+mod series;
+mod inspiration;
 mod publisher;
 mod render;
 mod stock;
@@ -104,6 +106,13 @@ pub async fn snapshot(app: &AppHandle) -> Result<VideoSnapshot, String> {
 }
 
 #[tauri::command]
+pub async fn video_studio_preview_topic(app: AppHandle) -> (String, String) {
+    let history = store::jobs(&app);
+    let idea = inspiration::today(&app, &history).await;
+    (format!("{} · {}", idea.hook, idea.note), idea.angle.to_owned())
+}
+
+#[tauri::command]
 pub async fn video_studio_status(app: AppHandle) -> Result<VideoSnapshot, String> {
     snapshot(&app).await
 }
@@ -146,6 +155,9 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
         let mut all = store::scan(&app, &config).await?;
         let mut config = config;
         store::ensure_music(&store::data_dir(&app)?, &mut config, &mut all)?;
+        if let Some(count) = input.parts {
+            return series::run(&app, &mut job, &config, &all, &input, count).await;
+        }
         let selected: std::collections::HashSet<String> = if config.auto_select_assets {
             std::collections::HashSet::new()
         } else {
@@ -180,6 +192,9 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
         {
             config.topic = topic.to_owned();
         }
+        let idea = inspiration::today(&app, &history).await;
+        let base = config.topic.clone();
+        config.topic = format!("{base}，{}。{}（仅作情绪灵感，以真实素材为准）", idea.angle, idea.note);
         library::rank(&mut visuals, &history, &config, selected.is_empty());
         if visuals.is_empty() {
             return Err("没有可用画面，请检查素材目录".into());
@@ -193,7 +208,9 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
         let topic = config.topic.as_str();
         let mut plan =
             planner::create_plan(&config, &candidates, topic, &library::usage(&history)).await?;
-        planner::refine_copy(&mut plan, topic, &previous_titles);
+        planner::refine_copy(&mut plan, &base, &previous_titles);
+        plan.title = idea.title(&previous_titles);
+        plan.description = format!("{}。{}", idea.angle, plan.description);
         if let Some(id) = &config.vision_agent_id {
             let agent = vision::resolve(id, app.state::<crate::AppState>().storage.list_agents());
             let dir = store::data_dir(&app)?
@@ -221,32 +238,9 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
             planner::sync_order(&config, &candidates, &mut plan).await;
             planner::avoid_repeated_title(&mut plan, topic, &previous_titles);
         }
-        let bgm = planner::apply_bgm(&mut plan, &candidates, config.bgm_asset_id.as_deref())?;
-        job.title = plan.title.clone();
-        job.description = plan.description.clone();
-        job.tags = plan.tags.clone();
-        job.plan = Some(plan.clone());
-        update_job(&app, &mut job, "rendering")?;
-        let directory = store::data_dir(&app)?.join("jobs").join(&job.id);
-        let (cover, project, produced) =
-            render::export_clips(&app, &job, &plan, &candidates, &config.ffmpeg_path).await?;
-        let output = render::assemble(&config, &directory, &produced, &bgm.path).await?;
-        job.output_path = Some(output);
-        job.cover_path = Some(cover);
-        job.project_path = Some(project);
-        job.produced_clips = produced;
-        job.publish_status = "ready".into();
-        job.publish_message = Some("本地完整成片已就绪，请预览并手动上传".into());
-        if job.slot_key.is_some() && config.mail_enabled && delivery::valid(&config.mail_address) {
-            job.mail_to = Some(config.mail_address.clone());
-            job.mail_state = Some("pending".into());
-        }
-        update_job(&app, &mut job, "ready")?;
-        if delivery::eligible(&job, &config) && delivery::authorized(&config.mail_address) {
-            if let Err(e) = delivery::dispatch(&app, &config, job.clone()).await {
-                eprintln!("成片已保存，邮件状态更新失败：{e}");
-            }
-        }
+        inspiration::vary_tags(&mut plan.tags, idea.sign, idea.hook, &history);
+        plan.description = format!("{}｜{}\n{}", idea.hook, idea.note, plan.description);
+        export_plan(&app, &mut job, &config, &candidates, plan).await?;
         Ok::<(), String>(())
     }
     .await;
@@ -255,6 +249,36 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
         job.publish_status = "not_ready".into();
         let _ = update_job(&app, &mut job, "failed");
     }
+}
+
+async fn export_plan(app: &AppHandle, job: &mut VideoJob, config: &VideoConfig, candidates: &[VideoAsset], mut plan: model::VideoPlan) -> Result<(), String> {
+    let bgm = planner::apply_bgm(&mut plan, candidates, config.bgm_asset_id.as_deref())?;
+    job.title = plan.title.clone();
+    job.description = plan.description.clone();
+    job.tags = plan.tags.clone();
+    job.plan = Some(plan.clone());
+    update_job(app, job, "rendering")?;
+    let directory = store::data_dir(app)?.join("jobs").join(&job.id);
+    let (cover, project, produced) =
+        render::export_clips(app, job, &plan, candidates, &config.ffmpeg_path).await?;
+    let output = render::assemble(config, &directory, &produced, &bgm.path).await?;
+    job.output_path = Some(output);
+    job.cover_path = Some(cover);
+    job.project_path = Some(project);
+    job.produced_clips = produced;
+    job.publish_status = "ready".into();
+    job.publish_message = Some("本地完整成片已就绪，请预览并手动上传".into());
+    if job.slot_key.is_some() && config.mail_enabled && delivery::valid(&config.mail_address) {
+        job.mail_to = Some(config.mail_address.clone());
+        job.mail_state = Some("pending".into());
+    }
+    update_job(app, job, "ready")?;
+    if delivery::eligible(job, &config) && delivery::authorized(&config.mail_address) {
+        if let Err(e) = delivery::dispatch(app, config, job.clone()).await {
+            eprintln!("成片已保存，邮件状态更新失败：{e}");
+        }
+    }
+    Ok(())
 }
 
 fn start_generation(
@@ -464,6 +488,7 @@ pub async fn video_studio_regenerate_copy(
         .map(|item| item.title)
         .collect();
     let (mut generated, analysis_assets) = copy_analysis_media(&job)?;
+    let topic = generated.series_topic.clone().unwrap_or_else(|| config.topic.clone());
     if let Some(id) = &config.vision_agent_id {
         let agent = vision::resolve(id, app.state::<crate::AppState>().storage.list_agents())
             .ok_or("未找到所选 Kimi Agent")?;
@@ -478,13 +503,28 @@ pub async fn video_studio_regenerate_copy(
             &analysis_assets,
             &mut generated,
             &dir,
-            &config.topic,
+            &topic,
             &previous_titles,
         )
         .await?;
-        planner::avoid_repeated_title(&mut generated, &config.topic, &previous_titles);
+        if generated.series_topic.is_none() {
+            planner::avoid_repeated_title(&mut generated, &config.topic, &previous_titles);
+        }
+    } else if generated.series_topic.is_some() {
+        return Err("请先启用镜头分析，再按本段画面重写文案".into());
     } else {
         planner::refine_copy(&mut generated, &config.topic, &previous_titles);
+    }
+    if generated.series_topic.is_none() {
+        if let Some(header) = job.description.lines().next() {
+            if let Some((hook, note)) = header.split_once('｜') {
+                if let Some(sign) = crate::horoscope::Zodiac::ALL.into_iter()
+                    .find(|z| note.split('·').any(|part| part.trim() == z.name())) {
+                    inspiration::vary_tags(&mut generated.tags, sign, hook, &store::jobs(&app));
+                    generated.description = format!("{header}\n{}", generated.description);
+                }
+            }
+        }
     }
     replace_copy(&mut job, &generated);
     if job.publish_status == "published" {

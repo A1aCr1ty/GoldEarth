@@ -132,10 +132,11 @@ export interface PublisherResult {
   message: string;
 }
 
+export const previewVideoTopic = () => invoke<[string, string]>("video_studio_preview_topic");
 export const videoStudioStatus = () => invoke<VideoSnapshot>("video_studio_status");
 export const videoStudioConfigure = (config: VideoConfig) => invoke<VideoSnapshot>("video_studio_configure", { config });
 export const videoStudioScan = () => invoke<VideoSnapshot>("video_studio_scan");
-export const videoStudioGenerate = (input: { topic?: string; assetIds: string[] }) => invoke<VideoJob>("video_studio_generate", { input });
+export const videoStudioGenerate = (input: { topic?: string; assetIds: string[]; parts?: number; place?: string }) => invoke<VideoJob>("video_studio_generate", { input });
 export const videoStudioRevise = (jobId: string, plan: VideoPlan) => invoke<VideoJob>("video_studio_revise", { jobId, plan });
 export const videoStudioRegenerateCopy = (jobId: string) => invoke<VideoJob>("video_studio_regenerate_copy", { jobId });
 export const videoStudioStockSearch = (query: string) => invoke<StockAsset[]>("video_studio_stock_search", { query });
@@ -191,7 +192,7 @@ export function videoMediaUrl(job: Pick<VideoJob, "id"> & Partial<Pick<VideoJob,
 
 export const authorizeVideoMail = (address: string,code: string) => invoke<void>("video_studio_authorize_mail",{address,code});
 export const sendVideoMail = (jobId: string) => invoke<VideoJob>("video_studio_send_mail", { jobId });
-export const retryVideoMail = (jobId: string) => invoke<VideoJob>("video_studio_retry_mail",{jobId});
+export const retryVideoMail = (jobId: string, compact = false) => invoke<VideoJob>("video_studio_retry_mail",{jobId,compact});
 
 export const videoThumbnail = (id: string) => invoke<string>("video_studio_thumbnail", { id });
 

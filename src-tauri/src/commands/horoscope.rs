@@ -20,7 +20,7 @@ pub async fn horoscope_today(
     horoscope::daily(zodiac).await
 }
 
-fn zodiac_from_settings(state: &AppState) -> Result<Zodiac, String> {
+pub(super) fn zodiac_from_settings(state: &AppState) -> Result<Zodiac, String> {
     let birth = state.storage.settings().birth_date;
     let mut parts = birth.split('-');
     let year = parts.next().and_then(|v| v.parse::<i32>().ok());

@@ -10,8 +10,17 @@ use lettre::{
 use std::{fs, path::Path, sync::atomic::Ordering, time::Duration};
 use tauri::AppHandle;
 
+fn smtp_host(address: &str) -> Option<&'static str> {
+    match address.split_once('@')?.1 {
+        "qq.com" => Some("smtp.qq.com"),
+        "163.com" => Some("smtp.163.com"),
+        "gmail.com" => Some("smtp.gmail.com"),
+        _ => None,
+    }
+}
+
 pub fn valid(address: &str) -> bool {
-    address.strip_suffix("@gmail.com").is_some_and(|name| {
+    smtp_host(address).is_some() && address.split_once('@').is_some_and(|(name, _)| {
         !name.is_empty()
             && name.len() <= 64
             && name
@@ -92,9 +101,9 @@ pub fn authorized(address: &str) -> bool {
 
 fn transport(address: &str, secret: String) -> Result<SmtpTransport, String> {
     if !valid(address) {
-        return Err("请填写完整 Gmail 地址".into());
+        return Err("请填写完整的 QQ、163 或 Gmail 邮箱地址".into());
     }
-    Ok(SmtpTransport::relay("smtp.gmail.com")
+    Ok(SmtpTransport::relay(smtp_host(address).ok_or("不支持的邮箱域名")?)
         .map_err(|_| "邮件加密连接初始化失败")?
         .port(465)
         .timeout(Some(Duration::from_secs(60)))
@@ -106,15 +115,15 @@ fn transport(address: &str, secret: String) -> Result<SmtpTransport, String> {
 pub async fn video_studio_authorize_mail(address: String, code: String) -> Result<(), String> {
     let code = normalize_secret(&code);
     if !valid(&address) || code.is_empty() || code.len() > 128 {
-        return Err("请填写 Gmail 地址和应用专用密码".into());
+        return Err("请填写邮箱地址和 SMTP 授权码".into());
     }
     tokio::task::spawn_blocking(move || {
         let smtp = transport(&address, code.clone())?;
         match smtp.test_connection() {
             Ok(true) => vault::put(&address, &code),
-            Ok(false) => Err("Gmail 服务器未通过连接检查，请稍后重试".into()),
+            Ok(false) => Err("邮件服务器未通过连接检查，请稍后重试".into()),
             Err(error) => Err(format!(
-                "Gmail 验证失败：{error}。请检查两步验证、应用专用密码和网络"
+                "邮箱验证失败：{error}。请检查 SMTP 服务、授权码和网络"
             )),
         }
     })
@@ -151,6 +160,9 @@ fn attachment(path: &Path) -> Result<Vec<u8>, String> {
     if size == 0 {
         return Err("成片为空".into());
     }
+    if size > 25_000_000 {
+        return Err(format!("{LIMIT}（原片 {:.1} MB）", size as f64 / 1e6));
+    }
     fs::read(path).map_err(|_| "读取原画质成片失败".into())
 }
 
@@ -175,7 +187,74 @@ fn is_job_output(root: &Path, path: &Path, job_id: &str) -> bool {
         })
 }
 
-async fn deliver(app: &AppHandle, cfg: &VideoConfig, job: &VideoJob) -> Result<u64, String> {
+const LIMIT: &str = "附件超限：原片已保留，可选择压缩副本并发送";
+async fn compact_copy(cfg: &VideoConfig, path: &Path) -> Result<Vec<u8>, String> {
+    let probe = tokio::process::Command::new(store::tool_path(&cfg.ffmpeg_path, "ffprobe"))
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .await
+        .map_err(|_| "无法读取原片时长")?;
+    let seconds = String::from_utf8_lossy(&probe.stdout)
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|d| d.is_finite() && *d > 0.)
+        .ok_or("成片时长无效")?;
+    let rate = ((136000. / seconds) as u64)
+        .saturating_sub(160)
+        .clamp(300, 8000);
+    let temp = std::env::temp_dir().join(format!("goldearth-mail-{}.mp4", uuid::Uuid::new_v4()));
+    let result = tokio::process::Command::new(store::tool_path(&cfg.ffmpeg_path, "ffmpeg"))
+        .kill_on_drop(true)
+        .args(["-nostdin", "-n", "-v", "error", "-i"])
+        .arg(path)
+        .args([
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-b:v",
+            &format!("{rate}k"),
+            "-maxrate",
+            &format!("{rate}k"),
+            "-bufsize",
+            &format!("{rate}k"),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&temp)
+        .output()
+        .await;
+    let data = match result {
+        Ok(out) if out.status.success() => attachment(&temp),
+        _ => Err("邮件副本编码失败，请检查 FFmpeg，原片未修改".into()),
+    };
+    let _ = fs::remove_file(temp);
+    data
+}
+
+async fn deliver(
+    app: &AppHandle,
+    cfg: &VideoConfig,
+    job: &VideoJob,
+    compact: bool,
+) -> Result<u64, String> {
     let root = store::data_dir(app)?
         .join("jobs")
         .canonicalize()
@@ -186,28 +265,42 @@ async fn deliver(app: &AppHandle, cfg: &VideoConfig, job: &VideoJob) -> Result<u
     if !is_job_output(&root, &path, &job.id) {
         return Err("成片路径不属于该作品的原版本或修改版".into());
     }
-    let bytes = attachment(&path)?;
+    let bytes = if compact {
+        compact_copy(cfg, &path).await?
+    } else {
+        attachment(&path)?
+    };
     let attachment_size = bytes.len() as u64;
     let current = store::config(app);
     if !current.mail_enabled || current.mail_address != cfg.mail_address {
         return Err("投递设置已更改，发送已取消".into());
     }
     let address = current.mail_address;
-    let secret = vault::get(&address).ok_or("请先验证 Gmail 应用专用密码")?;
+    let secret = vault::get(&address).ok_or("请先验证邮箱授权码")?;
     let caption = super::publisher::publish_description(job, &store::remembered_sources(app));
+    let label = if compact {
+        "邮件压缩副本，本地原片未修改"
+    } else {
+        "原始成片 final.mp4"
+    };
     let body = format!(
-        "{}\n\n{}\n\n附件为未经二次压缩的原始成片 final.mp4（{:.1} MB），供平台二次剪辑。请在发布前核对画面、音乐授权与内容标识。",
+        "{}\n\n{}\n\n附件为{label}（{:.1} MB），供平台二次剪辑。请在发布前核对画面、音乐授权与内容标识。",
         job.title,
         caption,
-        attachment_size as f64 / 1024.0 / 1024.0
+        attachment_size as f64 / 1e6
     );
     let mail = message(&address, job, body, bytes)?;
     tokio::task::spawn_blocking(move || {
         let smtp = transport(&address, secret)?;
+        if mail.formatted().len() > 35_000_000 {
+            return Err(LIMIT.into());
+        }
         smtp.send(&mail).map(|_| attachment_size).map_err(|e| {
             let detail = e.to_string();
-            if e.is_permanent() {
-                format!("邮件服务器拒绝投递：{detail}。请检查授权码和 Gmail 附件大小限制")
+            if detail.contains("5.3.4") || detail.contains("message exceeded") {
+                format!("{LIMIT}（SMTP 552 5.3.4）")
+            } else if e.is_permanent() {
+                format!("邮件服务器拒绝投递：{detail}")
             } else if e.is_transient() {
                 format!("邮件服务器暂时未能接收：{detail}。请稍后重试")
             } else {
@@ -230,16 +323,22 @@ async fn deliver_and_record(
     app: &AppHandle,
     cfg: &VideoConfig,
     mut job: VideoJob,
+    compact: bool,
 ) -> Result<VideoJob, String> {
     job.mail_state = Some("sending".into());
     job.mail_note = None;
     store::save_job(app, &job)?;
-    match deliver(app, cfg, &job).await {
+    match deliver(app, cfg, &job, compact).await {
         Ok(size) => {
             job.mail_state = Some("sent".into());
             job.mail_note = Some(format!(
-                "邮件服务器已接收 · 原画质附件 {:.1} MB · {}",
-                size as f64 / 1024.0 / 1024.0,
+                "邮件服务器已接收 · {} {:.1} MB · {}",
+                if compact {
+                    "邮件压缩副本"
+                } else {
+                    "原画质附件"
+                },
+                size as f64 / 1e6,
                 chrono::Local::now().format("%m-%d %H:%M")
             ));
         }
@@ -256,7 +355,7 @@ pub async fn dispatch(app: &AppHandle, cfg: &VideoConfig, job: VideoJob) -> Resu
     if !eligible(&job, cfg) {
         return Err("该任务未等待投递".into());
     }
-    deliver_and_record(app, cfg, job).await.map(|_| ())
+    deliver_and_record(app, cfg, job, false).await.map(|_| ())
 }
 
 #[tauri::command]
@@ -267,10 +366,10 @@ pub async fn video_studio_send_mail(app: AppHandle, job_id: String) -> Result<Vi
     let _guard = RunGuard;
     let cfg = store::config(&app);
     if !cfg.mail_enabled || !valid(&cfg.mail_address) {
-        return Err("请先在创作设置中启用并验证 Gmail".into());
+        return Err("请先在创作设置中启用并验证邮箱".into());
     }
     if !authorized(&cfg.mail_address) {
-        return Err("请先验证 Gmail 应用专用密码".into());
+        return Err("请先验证邮箱授权码".into());
     }
     let mut job = store::jobs(&app)
         .into_iter()
@@ -278,11 +377,15 @@ pub async fn video_studio_send_mail(app: AppHandle, job_id: String) -> Result<Vi
         .ok_or("仅可为尚未投递的完整成片手动发送邮件")?;
     job.mail_to = Some(cfg.mail_address.clone());
     job.mail_state = Some("pending".into());
-    deliver_and_record(&app, &cfg, job).await
+    deliver_and_record(&app, &cfg, job, false).await
 }
 
 #[tauri::command]
-pub async fn video_studio_retry_mail(app: AppHandle, job_id: String) -> Result<VideoJob, String> {
+pub async fn video_studio_retry_mail(
+    app: AppHandle,
+    job_id: String,
+    compact: Option<bool>,
+) -> Result<VideoJob, String> {
     RUNNING
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .map_err(|_| "正在制作或投递，请稍后再试")?;
@@ -298,11 +401,38 @@ pub async fn video_studio_retry_mail(app: AppHandle, job_id: String) -> Result<V
         return Err("收件地址已更改，请核对后再投递".into());
     }
     job.mail_state = Some("pending".into());
-    deliver_and_record(&app, &cfg, job).await
+    deliver_and_record(&app, &cfg, job, compact.unwrap_or(false)).await
 }
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    #[ignore = "requires local sample and ffmpeg"]
+    async fn check_mail_copy_offline() {
+        let cfg = VideoConfig {
+            ffmpeg_path: std::env::var("GOLDEARTH_TEST_FFMPEG").unwrap(),
+            ..Default::default()
+        };
+        let file = std::path::PathBuf::from(std::env::var("GOLDEARTH_MAIL_SAMPLE").unwrap());
+        let original = fs::read(&file).unwrap();
+        assert!(attachment(&file).unwrap_err().contains("附件超限"));
+        let data = compact_copy(&cfg, &file).await.unwrap();
+        assert_eq!(original, fs::read(&file).unwrap());
+        let mail = message(
+            "example@gmail.com",
+            &VideoJob::new(None),
+            "test".into(),
+            data.clone(),
+        )
+        .unwrap();
+        println!(
+            "original={} copy={} mime={}",
+            original.len(),
+            data.len(),
+            mail.formatted().len()
+        );
+        assert!(mail.formatted().len() < 35_000_000);
+    }
     use super::*;
     #[test]
     fn attachment_preserves_every_original_byte_without_reencoding() {
@@ -349,10 +479,14 @@ mod tests {
     }
 
     #[test]
-    fn gmail_addresses_and_spaced_app_passwords_are_normalized() {
+    fn supported_addresses_and_spaced_app_passwords_are_normalized() {
         assert!(valid("creator@gmail.com"));
         assert!(valid("creator+video@gmail.com"));
-        assert!(!valid("creator@qq.com"));
+        assert!(valid("creator@qq.com"));
+        assert!(valid("creator@163.com"));
+        assert_eq!(smtp_host("123@qq.com"), Some("smtp.qq.com"));
+        assert_eq!(smtp_host("a@163.com"), Some("smtp.163.com"));
+        assert!(!valid("creator@qq.com.example.org"));
         assert!(!valid("creator@gmail.com,other@gmail.com"));
         assert_eq!(
             normalize_secret(" abcd efgh ijkl mnop \n"),

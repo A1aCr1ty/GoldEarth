@@ -263,7 +263,7 @@ pub async fn create_plan(
     cfg: &VideoConfig,
     assets: &[VideoAsset],
     topic: &str,
-    usage: &HashMap<String, (usize, i64)>,
+    usage: &HashMap<String, super::library::Usage>,
 ) -> Result<VideoPlan, String> {
     let music = assets
         .iter()
@@ -286,7 +286,7 @@ pub async fn create_plan(
         } else {
             asset.duration.unwrap_or_default()
         };
-        let base = ((length - 24.) * 0.5).max(0.);
+        let base = sample_start(length, usage.get(&asset.id).map_or(0, |u| u.count));
         let filter = if image {
             "scale=36:64:force_original_aspect_ratio=increase,crop=36:64"
         } else {
@@ -413,12 +413,16 @@ fn repeated_agent_title_is_replaced_by_an_unused_local_title() {
     assert_eq!(plan.description, "云从画面上经过。");
 }
 
+fn sample_start(length: f64, uses: usize) -> f64 {
+    (length - 24.).max(0.) * [0.5, 0., 1., 0.25, 0.75][uses % 5]
+}
+
 fn quick_cut(
     mut shots: Vec<Shot>,
     target: f64,
     energy: &[f64],
     cfg: &VideoConfig,
-    usage: &HashMap<String, (usize, i64)>,
+    usage: &HashMap<String, super::library::Usage>,
 ) -> (Vec<VideoClip>, f64) {
     let mut chosen: Vec<Shot> = Vec::new();
     let mut clips = Vec::new();
@@ -432,6 +436,7 @@ fn quick_cut(
                 (
                     s.fit == 0,
                     chosen.iter().any(|c| c.id == s.id),
+                    usage.get(&s.id).copied().unwrap_or_default(),
                     std::cmp::Reverse(s.fit),
                     chosen
                         .last()
@@ -440,7 +445,6 @@ fn quick_cut(
                         (s.group.is_empty() || s.group != c.group) && (c.scene & s.scene & 255) == 0
                     }),
                     std::cmp::Reverse((s.score.min(30.) / 4.) as u8),
-                    usage.get(&s.id).copied().unwrap_or_default(),
                     s.image != want_photo,
                     chosen.last().is_some_and(|c| c.id == s.id),
                 )
@@ -531,7 +535,7 @@ fn fine_cut(
     target: f64,
     energy: &[f64],
     cfg: &VideoConfig,
-    usage: &HashMap<String, (usize, i64)>,
+    usage: &HashMap<String, super::library::Usage>,
     variant: usize,
 ) -> (Vec<VideoClip>, f64, f64) {
     let mut chosen: Vec<&Shot> = Vec::new();
@@ -552,8 +556,7 @@ fn fine_cut(
         let rank = |s: &Shot| {
             let repeated = chosen.iter().filter(|c| c.id == s.id).count();
             let mut score = s.score.min(28.) + s.fit.min(5) as f64 * 5. + s.available * 2.
-                - repeated as f64 * 45.
-                - usage.get(&s.id).map_or(0., |u| u.0.min(5) as f64);
+                - repeated as f64 * 45.;
             if let Some(prev) = last {
                 score -= prev.light.abs_diff(s.light) as f64 * 0.09;
                 if prev.id == s.id {
@@ -576,6 +579,17 @@ fn fine_cut(
             }
             score
         };
+        let mut longest = options.clone();
+        let priority = |s: &Shot| {
+            (
+                cfg.auto_select_assets && s.fit == 0,
+                chosen.iter().any(|c| c.id == s.id),
+                usage.get(&s.id).copied().unwrap_or_default(),
+            )
+        };
+        if let Some(best) = options.iter().map(|s| priority(s)).min() {
+            options.retain(|s| priority(s) == best);
+        }
         if closing
             && options
                 .iter()
@@ -588,7 +602,6 @@ fn fine_cut(
         // Reserve enough time to reach target with the remaining distinct sources.
         let mut reserve = vec![shot];
         let mut capacity = 0.;
-        let mut longest = options.clone();
         longest.sort_by(|a, b| b.available.total_cmp(&a.available));
         for other in longest {
             if reserve.len() >= 20 - clips.len() || capacity >= remaining {
@@ -787,6 +800,55 @@ mod edit_tests {
             scene_ranges(&frames, EditMode::Quick),
             vec![(0, 8), (8, 10)]
         );
+    }
+    #[test]
+    fn successive_cuts_rotate_even_high_scoring_sources() {
+        use super::super::{
+            library,
+            model::{VideoJob, VideoPlan},
+        };
+        assert_eq!(sample_start(12., 1), 0.);
+        assert_eq!(
+            (0..3).map(|i| sample_start(96., i)).collect::<Vec<_>>(),
+            [36., 0., 72.]
+        );
+        let shots: Vec<_> = (1u8..=6)
+            .map(|v| Shot {
+                motion: 3.,
+                frames: vec![vec![v * 35; 16]; 8],
+                fit: 7 - v,
+                scene: 0,
+                light: v * 35,
+                group: String::new(),
+                id: v.to_string(),
+                start: 0.,
+                available: 4.,
+                score: 30. / v as f64,
+                image: false,
+                best: 2.,
+                frame: vec![v * 35; 16],
+            })
+            .collect();
+        for quick in [true, false] {
+            let mut jobs = Vec::new();
+            for _ in 0..6 {
+                let usage = library::usage(&jobs);
+                let clips = if quick {
+                    quick_cut(shots.clone(), 3., &[], &Default::default(), &usage).0
+                } else {
+                    fine_cut(&shots, 3., &[], &Default::default(), &usage, 0).0
+                };
+                assert_eq!(clips.len(), 1);
+                assert!(!usage.contains_key(&clips[0].asset_id));
+                let mut job = VideoJob::new(None);
+                job.status = "ready".into();
+                job.plan = Some(VideoPlan {
+                    clips,
+                    ..Default::default()
+                });
+                jobs.insert(0, job);
+            }
+        }
     }
     #[test]
     fn local_cut_preserves_motion_and_variety() {

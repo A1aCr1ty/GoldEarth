@@ -15,8 +15,12 @@ import {
   CatalogEntry, CloudResult, editCatalog, EditDraft, editDuration, editedPlan, toggleRemovedClip, quarkSync, videoThumbnail, usageByWork, filterLibrary, authorizeVideoMail, retryVideoMail, sendVideoMail, formatBytes, formatDuration, isSameLocalDay, jobStatusLabel, StockAsset,
   VideoAsset, VideoConfig, VideoJob, VideoPlan, VideoSnapshot, videoMediaUrl, videoStudioConfigure, videoStudioGenerate,
   videoStudioMarkPublished, videoStudioOpenOutput, videoStudioDeleteRecords, videoStudioReviewText, videoStudioRevise, videoStudioRegenerateCopy, videoStudioScan,
-  videoStudioStatus, videoStudioStockDownload, videoStudioStockSearch,
+  previewVideoTopic, videoStudioStatus, videoStudioStockDownload, videoStudioStockSearch,
 } from "@/lib/videoStudio";
+function oversize(job: VideoJob) {
+  return job.mailState === "failed" && /附件超限|5\.3\.4|message exceeded/i.test(job.mailNote ?? "");
+}
+
 const EMPTY_CONFIG: VideoConfig = {
   editMode: "fine", naturalAudio: false, colorMatch: true,
   sourceDir: "", ffmpegPath: "", visionAgentId: null, autoDaily: false, autoSelectAssets: true, autoManageAssets: false, assetPoolTarget: 500, publishTimes: ["10:00", "18:00"],
@@ -145,9 +149,9 @@ function JobCard({ job, drafts, names, busy, canMail, onRetry, onSendMail, onDel
             <p className="text-xs text-muted-foreground">{job.producedClips.length} 个镜头 · {formatDuration(job.producedClips.reduce((sum,c)=>sum+c.duration,0))} · 9:16 竖屏</p>
           </div>
           {job.mailState && <div className="space-y-1 rounded-lg bg-muted/50 p-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2"><Mail className="h-4 w-4"/><strong>{{pending:"等待投递",sending:"正在发送",sent:"已交给邮件服务器",failed:"投递未确认"}[job.mailState]}</strong>{job.mailTo}</div>
-            {job.mailNote && <p className="leading-5 text-muted-foreground">{job.mailNote}</p>}
-            {job.mailState==="failed" && <Button size="sm" variant="outline" disabled={busy} onClick={onRetry}>重试投递</Button>}
+            <div className="flex flex-wrap items-center gap-2"><Mail className="h-4 w-4"/><strong>{{pending:"等待投递",sending:"正在发送",sent:"已交给邮件服务器",failed:oversize(job)?"附件超限，未投递":job.mailNote?.includes("结果不明") || job.mailNote?.includes("核对收件箱")?"投递未确认":"投递失败"}[job.mailState]}</strong>{job.mailTo}</div>
+            {job.mailNote && <p className="leading-5 text-muted-foreground">{oversize(job)?"原片保留在本地。可重新编码一份较小的邮件副本，无需更换授权码。":job.mailNote}</p>}
+            {job.mailState==="failed" && <Button size="sm" variant="outline" disabled={busy} onClick={onRetry}>{oversize(job)?"压缩副本并发送":"重试投递"}</Button>}
           </div>}
           <div className="flex flex-wrap gap-2 border-t pt-4">
             {job.outputPath && <Button size="sm" disabled={busy} title="打开小红书创作者页并定位成片，手动选择文件上传" onClick={() => onUpload(job.outputPath!)}><Upload className="h-3.5 w-3.5" />上传小红书</Button>}
@@ -282,6 +286,21 @@ export default function VideoStudioPage() {
     }catch(e){setError(errText(e))}finally{setAction("")}
   }
   const jobs = useMemo(() => snapshot?.jobs ?? [], [snapshot]);
+  const [idea, setIdea] = useState<[string, string]>();
+  const recent = jobs.filter(job => job.status === "ready").slice(0, 7).map(job => job.id).join(",");
+  const loaded = !!snapshot;
+  useEffect(() => {
+    if (!loaded) return;
+    let active = true;
+    const refresh = () => previewVideoTopic().then(value => {
+      if (active) setIdea(value);
+    }).catch(() => {
+      if (active) setIdea(["动态选题暂不可用", "制作时将重新获取天气和运势"]);
+    });
+    void refresh();
+    const timer = window.setInterval(refresh, 600000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [loaded, recent]);
   const names = useMemo(() => new Map(assets.map(asset => [asset.id, asset.name])), [assets]);
   const visuals = assets.filter(asset => asset.kind !== "audio");
   const today = jobs.filter(job => isSameLocalDay(job.createdAt) && job.status === "ready").length;
@@ -314,12 +333,14 @@ export default function VideoStudioPage() {
   }
 
   async function retryMail(job:VideoJob) {
-    if (!window.confirm("请先确认未收到这条成片。重新发送至 "+job.mailTo+"？")) return;
+    const compact = oversize(job);
+    const prompt = compact ? "将生成较小的邮件副本，画质可能降低，本地原片保持不变。确认发送至 " : "请先确认未收到这条成片。重新发送至 ";
+    if (!window.confirm(prompt+job.mailTo+"？")) return;
     setAction("retry-mail"); setError(""); setMessage("");
     try {
-      const result = await retryVideoMail(job.id);
+      const result = await retryVideoMail(job.id, compact);
       await load(true);
-      if (result.mailState === "sent") setMessage("原画质成片已交给邮件服务器");
+      if (result.mailState === "sent") setMessage(result.mailNote ?? "邮件服务器已接收");
       else setError(result.mailNote ?? "投递未确认，请核对收件箱");
     }
     catch(e) {setError(errText(e));}
@@ -383,7 +404,9 @@ export default function VideoStudioPage() {
     } catch (e) { setError(errText(e)); }
     finally { setAction(""); }
   }
-  async function generate() {
+  const [series, setSeries] = useState<{asset:VideoAsset; parts:number; place:string} | null>(null);
+  const seriesDialog = useRef<HTMLDialogElement>(null);
+  async function generate(batch: typeof series = null) {
     setAction("generate"); setError(""); setMessage("");
     try {
       if (!config.sourceDir) { navigate("settings"); throw new Error("请先选择夸克素材目录"); }
@@ -392,11 +415,13 @@ export default function VideoStudioPage() {
       if (!data.ffmpegReady) { navigate("settings"); throw new Error("请在创作设置中配置 FFmpeg"); }
       if (!data.assets.some(a => a.kind !== "audio")) throw new Error("目录里没有可用画面，请检查同步状态和 ffprobe");
       const validSelection=selected.filter(id=>data.assets.some(a=>a.id===id && a.kind!=="audio"));
-      if(!config.autoSelectAssets && (!validSelection.length || validSelection.length!==selected.length)){
+      if(!batch && !config.autoSelectAssets && (!validSelection.length || validSelection.length!==selected.length)){
         navigate("assets");
         throw new Error("手动选材为空或已变化，请检查勾选后再制作。");
       }
-      const created = await videoStudioGenerate({ assetIds: validSelection });
+      const created = await videoStudioGenerate(batch
+        ? {assetIds:[batch.asset.id], parts:batch.parts, place:batch.place.trim()}
+        : {assetIds:validSelection});
       setActiveId(created.id);
       navigate("works");
       setMessage("");
@@ -501,14 +526,14 @@ export default function VideoStudioPage() {
       {view==="settings" && <section className="space-y-3 rounded-xl border bg-card p-5 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 font-semibold"><Mail className="h-4 w-4 text-primary"/>定时成片投递</h2>
-          <Badge variant="secondary">{verified?"应用密码已保存":"待验证 Gmail"}</Badge>
+          <Badge variant="secondary">{verified?"授权码已保存":"邮箱待验证"}</Badge>
         </div>
         <label className="flex items-center gap-2"><input type="checkbox" checked={!!config.mailEnabled} onChange={e=>setConfig({...config,mailEnabled:e.target.checked})}/>每条定时作品剪辑完成后自动发送 MP4</label>
         <div className="grid min-w-0 gap-3 md:grid-cols-2">
-          <label className="space-y-1 text-xs">Gmail（自发自收）<Input type="email" value={config.mailAddress ?? ""} placeholder="你的 Gmail 地址" onChange={e=>{setMailCode("");setConfig({...config,mailAddress:e.target.value});}}/></label>
-          <label className="space-y-1 text-xs">应用专用密码<Input type="password" autoComplete="new-password" placeholder="16 位应用密码，可带空格" value={mailCode} onChange={e=>setMailCode(e.target.value)}/></label>
+          <label className="space-y-1 text-xs">QQ / 163 / Gmail（自发自收）<Input type="email" value={config.mailAddress ?? ""} placeholder="例如 123456@qq.com" onChange={e=>{setMailCode("");setConfig({...config,mailAddress:e.target.value});}}/></label>
+          <label className="space-y-1 text-xs">SMTP 授权码<Input type="password" autoComplete="new-password" placeholder="填写邮箱生成的授权码" value={mailCode} onChange={e=>setMailCode(e.target.value)}/></label>
         </div>
-        <p className="text-xs leading-5 text-muted-foreground">先在 Google 账号中开启两步验证，再创建 16 位应用专用密码（不要填写 Gmail 登录密码）。验证成功后存入 Windows 凭据管理器。定时作品自动发送，也可在作品卡片手动发送。邮件始终附加原始 final.mp4，不重新编码或降低分辨率；超大附件能否接收以 Gmail 服务器限制为准。</p>
+        <p className="text-xs leading-5 text-muted-foreground">推荐 QQ 邮箱。在 QQ 或 163 邮箱网页版设置中开启 SMTP 服务，生成并填写授权码。Gmail 请用应用专用密码。请勿填写登录密码。验证成功后存入 Windows 凭据管理器。定时作品自动发送，也可在作品卡片手动发送。优先发送原片。附件超过 25 MB 时暂停投递，可在作品卡片确认后发送压缩副本。</p>
         <Button size="sm" disabled={busy || !mailCode.trim() || !config.mailAddress?.trim()} onClick={()=>void authorizeMail()}>{action==="authorize"?"验证中…":"验证并启用投递"}</Button>
       </section>}
       {view==="settings" && <section className="space-y-5 rounded-xl border bg-card p-5">
@@ -522,7 +547,7 @@ export default function VideoStudioPage() {
           <label className="space-y-2 text-xs font-medium">第一条（北京时间）<Input type="time" value={config.publishTimes[0]} onChange={e => setConfig({ ...config, publishTimes: [e.target.value, config.publishTimes[1]] })} /></label>
           <label className="space-y-2 text-xs font-medium">第二条（北京时间）<Input type="time" value={config.publishTimes[1]} onChange={e => setConfig({ ...config, publishTimes: [config.publishTimes[0], e.target.value] })} /></label>
           <label className="space-y-2 text-xs font-medium">目标时长<select className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={config.durationSeconds} onChange={e => setConfig({ ...config, durationSeconds: Number(e.target.value) })}>{[12, 15, 20, 28, 35, 45, 60].map(value => <option key={value} value={value}>约 {value} 秒</option>)}</select></label>
-          <label className="space-y-2 text-xs font-medium">连续 BGM（授权音频）<select className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={config.bgmAssetId ?? ""} onChange={e => setConfig({ ...config, bgmAssetId: e.target.value || null })}><option value="">内置原创 · 山间微光</option>{assets.filter(asset => asset.kind === "audio").map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {formatDuration(asset.duration)}</option>)}</select><span className="block text-[11px] text-muted-foreground">音乐连续播放，片尾淡出。自动制作时长受音乐和可用镜头长度限制。</span></label>
+          <label className="space-y-2 text-xs font-medium">连续 BGM（授权音频）<select className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={config.bgmAssetId ?? ""} disabled={busy} onChange={e => void save({ bgmAssetId: e.target.value || null })}><option value="">内置原创 · 山间微光</option>{assets.filter(asset => asset.kind === "audio").map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {formatDuration(asset.duration)}</option>)}</select><span className="block text-[11px] text-muted-foreground">音乐连续播放，片尾淡出。自动制作时长受音乐和可用镜头长度限制。</span></label>
         </div>
         <fieldset className="space-y-3 rounded-lg border p-3 text-xs">
           <legend className="px-1 font-medium">剪辑方式</legend>
@@ -567,7 +592,7 @@ export default function VideoStudioPage() {
           <label className="space-y-2 text-xs font-medium">候选范围（份）<Input type="number" min={50} max={500} step={50} disabled={!config.autoManageAssets} value={config.assetPoolTarget} onChange={e => setConfig({ ...config, assetPoolTarget: Number(e.target.value) || 50 })} /><span className="block text-[11px] leading-5 text-muted-foreground">50–500，默认 500</span></label>
         </div>
         <label className="flex items-start gap-3 rounded-lg border p-3"><input type="checkbox" className="mt-1 accent-primary" checked={config.autoDaily} onChange={e => setConfig({ ...config, autoDaily: e.target.checked })} /><span><span className="block text-xs font-medium">每天自动制作两条</span><span className="mt-1 block text-[11px] leading-5 text-muted-foreground">保存后生效；每个时段每天最多制作一次，完成后等待人工审核。</span></span></label>
-        <label className="block space-y-2 text-xs font-medium">默认选题<Input value={config.topic} maxLength={120} onChange={e => setConfig({ ...config, topic: e.target.value })} /></label>
+        <label className="block space-y-2 text-xs font-medium">基础主题（制作时自动结合天气和星座运势）<Input value={config.topic} maxLength={120} onChange={e => setConfig({ ...config, topic: e.target.value })} /></label>
         <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t bg-card py-3"><Button size="sm" disabled={!!action} onClick={() => void save()}>{action === "config" ? "保存中…" : "保存创作设置"}</Button><span className="text-[11px] text-muted-foreground">成片仅保存到本机，请自行审核上传。</span></div>
       </section>}
       {view==="assets" && <>
@@ -589,7 +614,7 @@ export default function VideoStudioPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Input className="min-w-36 flex-1" placeholder="搜索文件名或文件夹" aria-label="搜索本地素材" value={assetQuery} onChange={e=>setAssetQuery(e.target.value)}/>
-            {[["all","全部"],["image","照片"],["video","视频"],["audio","音频"]].map(([id,name])=><Button key={id} size="sm" variant={id===kind?"secondary":"ghost"} aria-pressed={id===kind} onClick={()=>setKind(id)}>{name}</Button>)}
+            {[["all","全部"],["image","照片"],["video","视频"],["audio","音频"]].map(([id,name])=><Button key={id} size="sm" variant={id===kind?"secondary":"ghost"} aria-pressed={id===kind} onClick={()=>{setKind(id);if(id==="audio"){setScope("all");setGroup("");setAssetQuery("");}}}>{id==="audio"?"音频 · "+assets.filter(a=>a.kind==="audio").length:name}</Button>)}
             <select className="h-9 max-w-44 rounded-md border bg-background px-2 text-xs" aria-label="素材分组" value={group} onChange={e=>{setGroup(e.target.value);setPage(0)}}><option value="">全部分组</option>{groups.map(g=><option key={g}>{g}</option>)}</select>
             <select className="h-9 rounded-md border bg-background px-2 text-xs" aria-label="素材状态" value={scope} onChange={e=>setScope(e.target.value)}>
               <option value="all">全部状态</option><option value="removed">已移出</option><option value="fresh">未用画面</option><option value="used">已用画面</option><option value="copies">重复副本</option><option value="hd">短边 ≥ 1080</option><option value="selected">已勾选</option>
@@ -615,6 +640,29 @@ export default function VideoStudioPage() {
             <Button size="sm" variant="outline" onClick={()=>setEditing(null)}>取消</Button>
             <Button size="sm" variant="outline" disabled={busy} onClick={()=>void changeEntry(editing.asset,{...editing.entry,removed:true})}>仅移出素材库</Button>
             <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={()=>void changeEntry(editing.asset,null)}>删除本地文件</Button></div></div>}
+          <dialog ref={seriesDialog} onClose={()=>setSeries(null)} className="m-auto w-[min(92vw,440px)] rounded-xl border bg-card p-5 text-foreground shadow-xl backdrop:bg-black/60">
+            {series && <form className="space-y-4 text-sm" onSubmit={e=>{
+              e.preventDefault();
+              seriesDialog.current?.close();
+              void generate(series);
+            }}>
+              <h3 className="font-semibold">长视频拆成多条</h3>
+              <p className="break-all text-xs text-muted-foreground">{series.asset.name} · {Math.floor(series.asset.duration??0)} 秒</p>
+              <label className="block space-y-1">成片数量
+                <select className="block w-full rounded border bg-background p-2" value={series.parts} onChange={e=>setSeries({...series,parts:Number(e.target.value)})}>
+                  {Array.from({length:Math.min(12,Math.floor((series.asset.duration??0)/12))-1},(_,i)=>i+2).map(n=><option key={n} value={n}>{n} 条 · 每条约 {Math.floor(Math.min(config.durationSeconds,(series.asset.duration??0)/n))} 秒</option>)}
+                </select>
+              </label>
+              <label className="block space-y-1">共同拍摄地点（选填）
+                <Input maxLength={40} value={series.place} placeholder="例如 杭州西湖，跨地点请留空" onChange={e=>setSeries({...series,place:e.target.value})}/>
+              </label>
+              <p className="text-xs leading-5 text-muted-foreground">只用这条原片，按时间等分后分段取景，不混入其他素材。{config.visionAgentId?"每条分别发送镜头缩略图和所填地点给已选模型撰写文案。":"未启用镜头分析，只生成地点和选段说明。可先到创作设置启用镜头分析。"}</p>
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" onClick={()=>seriesDialog.current?.close()}>取消</Button>
+                <Button type="submit" disabled={busy}>制作 {series.parts} 条</Button>
+              </div>
+            </form>}
+          </dialog>
           <div className="studio-assets grid gap-2">
             {visible.map(asset => <div key={asset.id} title={asset.path} className={cn("flex min-w-0 items-center gap-3 rounded-lg border p-2 text-xs",!config.autoSelectAssets && asset.kind!=="audio" && "cursor-pointer hover:border-primary/40",selected.includes(asset.id) && !config.autoSelectAssets && "border-primary bg-primary/5")}>
               <label className="flex min-w-0 flex-1 items-center gap-3">
@@ -628,6 +676,11 @@ export default function VideoStudioPage() {
                 {catalog[asset.id]?.group && <span className="block truncate text-primary">{catalog[asset.id].group}</span>}
               </span>
               </label>
+              {asset.kind==="video" && scope!=="removed" && (asset.duration??0)>=24 &&
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>{
+                  setSeries({asset,parts:(asset.duration??0)>=36?3:2,place:""});
+                  seriesDialog.current?.showModal();
+                }}>拆成多条</Button>}
               {asset.kind==="audio" && scope!=="removed" && <Button type="button" size="sm" variant={config.bgmAssetId===asset.id?"secondary":"outline"} disabled={busy} onClick={()=>void save({bgmAssetId:asset.id})}>
                 {config.bgmAssetId===asset.id?<Check className="h-3.5 w-3.5"/>:<Music2 className="h-3.5 w-3.5"/>}{config.bgmAssetId===asset.id?"当前 BGM":"设为 BGM"}
               </Button>}
@@ -653,9 +706,9 @@ export default function VideoStudioPage() {
         </button>
         <button className="studio-summary w-full rounded-xl border bg-card text-left hover:border-primary/50" onClick={()=>navigate("settings")}>
           {[
-            ["创作主题",config.topic],["目标时长",config.durationSeconds+" 秒"],
+            ["下期创作主题",idea?.[0] ?? "正在获取天气和星座运势…"],["目标时长",config.durationSeconds+" 秒"],
             ["镜头分析",config.visionAgentId === "minimax-m4" ? "MiniMax Code · M4" : config.visionAgentId ? "Kimi · "+(engine || "视频") : "本地分析"],["背景音乐",music]
-          ].map(([label,value])=><span key={label} className="min-w-0"><span className="text-xs text-muted-foreground">{label}</span><span className="mt-1 block truncate text-sm font-medium" title={value}>{value}</span></span>)}
+          ].map(([label,value])=><span key={label} className="min-w-0"><span className="text-xs text-muted-foreground">{label}</span><span className="mt-1 block break-words text-sm font-medium" title={value}>{value}</span>{label==="下期创作主题" && idea && <span className="mt-1 block text-xs leading-5 text-muted-foreground">{idea[1]}</span>}</span>)}
         </button>
         {!job && action!=="load" && <section className="rounded-xl border border-dashed bg-card px-4 py-16 text-center">
           <Clapperboard className="mx-auto mb-4 h-9 w-9 text-primary"/>

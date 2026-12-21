@@ -136,6 +136,7 @@ pub struct VideoClip {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VideoPlan {
+    pub series_topic: Option<String>,
     pub visual_review: Option<String>,
     pub title: String,
     pub description: String,
@@ -234,6 +235,8 @@ pub struct VideoSnapshot {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GenerateInput {
+    pub parts: Option<usize>,
+    pub place: Option<String>,
     pub topic: Option<String>,
     pub asset_ids: Vec<String>,
 }
@@ -241,6 +244,8 @@ pub struct GenerateInput {
 impl Default for GenerateInput {
     fn default() -> Self {
         Self {
+            parts: None,
+            place: None,
             topic: None,
             asset_ids: Vec::new(),
         }

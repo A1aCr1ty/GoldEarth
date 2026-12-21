@@ -57,6 +57,7 @@ pub fn run() {
             commands::music_catalog::music_catalog_search,
             commands::music_catalog::music_archive_download,
             commands::music_creation::music_generate,
+            commands::video_studio::video_studio_preview_topic,
             commands::video_studio::video_studio_status,
             commands::video_studio::video_studio_configure,
             commands::video_studio::video_studio_thumbnail,

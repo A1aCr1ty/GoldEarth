@@ -63,6 +63,7 @@ fn main() {
             "music_catalog_search",
             "music_archive_download",
             "music_generate",
+            "video_studio_preview_topic",
             "video_studio_status",
             "video_studio_configure",
             "video_studio_thumbnail",
