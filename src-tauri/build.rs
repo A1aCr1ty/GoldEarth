@@ -160,6 +160,7 @@ fn main() {
             "get_stock_agent_session",
             "get_stock_account_agent_session",
             "get_note_file_path",
+            "open_note_native",
             "list_library_runs",
             "get_library_agent_session",
             "get_library_dir",

@@ -152,6 +152,7 @@ pub fn run() {
             commands::agents::get_stock_agent_session,
             commands::agents::get_stock_account_agent_session,
             commands::agents::get_note_file_path,
+            commands::notes::open_note_native,
             commands::agents::list_library_runs,
             commands::agents::get_library_agent_session,
             commands::agents::get_library_dir,

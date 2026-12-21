@@ -6,7 +6,6 @@
  * 组件都会跟着变，不用逐个改。
  *
  * 深色模式靠 <html class="dark">：tailwind.config.js 声明的是 darkMode: ["class"]，
- * md-editor-rt 也是监听这个 class 切主题的，所以一处生效处处生效。
  *
  * 字号倍数交给 uiScale 一起算：根字号 = 基准字号 × 字号倍数 × 窗口缩放，
  * 拖窗口和改字号互不覆盖。

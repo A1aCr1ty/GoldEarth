@@ -790,7 +790,7 @@ cargo test --lib trending_smoke -- --ignored --nocapture
 （`theme` / `accent` / `font` / `fontScale`），没有额外的「保存」按钮。
 
 - **深浅色**：浅色 / 深色 / 跟随系统（默认）。真正切换的是 `<html class="dark">` —— `tailwind.config.js`
-  里声明的就是 `darkMode: ["class"]`，Markdown 编辑器（md-editor-rt）也是监听这个 class 切主题的，
+  里声明的就是 `darkMode: ["class"]`，Markdown 编辑区和预览共用主题变量，
   所以一处生效处处生效。选「跟随系统」后监听 `prefers-color-scheme`，系统切深色这边跟着变。
   同时把 `color-scheme` 写进 `<html>`，不然深色下原生滚动条和输入框会闪白条。
 - **主题色**：默认 + 蓝 / 紫 / 青 / 绿 / 琥珀 / 玫瑰，写进 CSS 变量 `--primary` / `--primary-foreground` / `--ring`，
@@ -812,9 +812,26 @@ cargo test --lib trending_smoke -- --ignored --nocapture
 > 不认识的值退回默认、字号倍数收进 0.85 – 1.35。因为这些值最终会被写成 CSS 变量，
 > 手改 `settings.json` 塞进怪值也进不到界面里。前后两份名单必须一致，测试里会拿两边对一遍。
 
-> 坑：**Tailwind 3 会把 `@layer base {}` 里带类选择器的规则整个丢掉**（实测 `.md-editor`、
-> `:root .md-editor`、乃至随手一个 `.probe` 都会被静默删除，只有 `body` / `*` 这类元素选择器留得下来）。
-> 所以要覆盖第三方组件样式时，写在 `@layer` 外面。
+## ArcMD 文档内核
+
+Markdown 笔记使用 [ArcMD 的 document.Engine](https://github.com/Ciao1019/ArcMD/tree/a4af8c73b618e9c6c60d483be5fb590f4e5cdfd5/internal/document)。
+正文使用 Tiptap 富文本视图，直接编辑排版后的标题、列表、表格、折叠块和公式。
+ArcMD 的 raw 块存放富文本树的 JSON，ReplaceLiteral 记录变化范围与选区，负责撤销、重做。
+磁盘仍使用 Markdown，编辑器会尽量复用未修改段落的原文。编辑过的段落可能规范化 Markdown 写法。
+空行输入 `/` 或 `／`，继续输入中文、英文、拼音或首字母筛选命令，例如 `/表格`、`/h2`、`/dmk`。用 ↑ ↓ 选择，Enter 或 Tab 插入，Esc 保留原文。
+选中文字后可用浮动工具栏，右键提供文字格式、颜色、批注、书签、块转换和助手草稿。
+右键表格可插入、删除行列，设置对齐或按列排序。
+Ctrl+K 搜索笔记，Ctrl+F 在文内查找替换，Ctrl+S 保存，Ctrl+N 新建笔记。
+
+侧栏支持折叠、拖动宽度、置顶和收藏，笔记可拖到分类。右键其他笔记可打开只读对照分屏。
+Windows 文档菜单的“在 ArcMD 中打开”会先保存，再通过本机 ArcMD 打开同一个 Markdown 文件。
+请保留文件开头的 GoldEarth 元数据，尤其是 id。返回窗口时会刷新列表，检测到未保存的本地冲突时暂停自动保存。
+内嵌编辑区使用 WebView，原生 MyGo 视图在独立窗口运行。
+
+仓库随附离线运行的 `app/public/arcmd/engine.wasm` 和许可证，常规构建无需安装 Go。
+重建内核需要 Go 1.27.5 和支持 `clone --revision` 的 Git。在仓库根目录运行
+`./scripts/arcmd/build.ps1`，脚本会将固定版本检出到 `.runlogs/ArcMD`，同步 Go 运行时与许可证。
+用 `node --test app/tests/markdown-editor.test.cjs app/tests/notes-autosave.test.cjs` 验证编译产物和保存流程。
 
 ## 界面缩放与自适应
 
@@ -830,9 +847,7 @@ cargo test --lib trending_smoke -- --ignored --nocapture
   在 `AppShell` 里挂一次；resize 按帧节流，根字号用连续值所以缩放是平滑的。
 - **图表**：echarts 的字号和 `grid` 边距是 JS 里的 px，由 `useUiScaleValue()` +
   `scalePx()` 换算；订阅值按 0.02 量化，跨档才通知，避免每帧 resize 都重绘 canvas。
-- **Markdown 编辑器**：md-editor-rt 自带样式是写死的 px（400 多处），改根字号对它无效，
-  所以它的容器用 `zoom: var(--ui-scale)` 跟着全局比例走（`zoom` 会参与布局计算，
-  百分比高度仍然贴合容器，不像 `transform: scale()` 那样把布局和绘制拆开）。
+- **Markdown 编辑器**的正文使用 rem 字号，随根字号缩放。
 - **首帧不跳**：`main.tsx` 在渲染前先按当前窗口定一次缩放，之后才由 `useUiScale()` 接管 resize。
 - **不留死尺寸**：所有 `[12px]` 这种任意值都换成了 `rem`（例如 `text-[0.625rem]`），
   只留 `separator` 的 `1px` 发丝线——缩放它只会变成糊掉的一条。

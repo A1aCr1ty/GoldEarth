@@ -42,7 +42,6 @@ export default defineConfig({
         // 图表库单独成块，和业务代码分离，改业务时不必让用户重新加载图表库
         manualChunks(id: string) {
           if (isEchartsModule(id)) return "echarts";
-          if (id.includes("md-editor-rt")) return "markdown-editor";
           return undefined;
         },
       },

@@ -24,6 +24,47 @@ pub fn get_note(state: State<'_, AppState>, id: String) -> Result<Note, String> 
     state.storage.get_note(&id).map_err(state_err)
 }
 
+/// Resolve the note in the vault; the WebView never supplies a command or path.
+#[tauri::command]
+pub fn open_note_native(state: State<'_, AppState>, id: String, reveal: bool) -> Result<(), String> {
+    let root = state.storage.vault_root().canonicalize().map_err(state_err)?;
+    let relative = state.storage.relative_note_path(&id).ok_or("未找到笔记文件")?;
+    let path = root.join(relative).canonicalize().map_err(state_err)?;
+    if !path.starts_with(&root) || !path.is_file() || path.extension().and_then(|s| s.to_str()) != Some("md") {
+        return Err("仅支持笔记库中的 Markdown 文件".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::process::Command;
+        // Older shell handlers do not understand Windows extended path prefixes.
+        let plain = path.to_str().ok_or("文件路径无效")?;
+        let plain = plain.strip_prefix(r"\\?\").unwrap_or(plain);
+        let mut command = if reveal {
+            let mut cmd = Command::new("explorer.exe");
+            cmd.arg("/select,");
+            cmd
+        } else {
+            let mut candidates = Vec::new();
+            if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+                candidates.push(std::path::PathBuf::from(dir).join(r"Programs\ArcMD\ArcMD.exe"));
+            }
+            if let Some(dir) = std::env::var_os("ProgramFiles") {
+                candidates.push(std::path::PathBuf::from(dir).join(r"ArcMD\ArcMD.exe"));
+            }
+            candidates.push(std::path::PathBuf::from(r"D:\ArcMD\ArcMD.exe"));
+            Command::new(candidates.into_iter().find(|p| p.is_file()).ok_or("未找到 ArcMD，请先安装 ArcMD")?)
+        };
+        let mut child = command.arg(plain).spawn().map_err(state_err)?;
+        std::thread::spawn(move || { let _ = child.wait(); });
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = reveal;
+        Err("原生窗口入口目前仅支持 Windows".into())
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteInput {

@@ -62,21 +62,3 @@
         "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif);
   }
 }
-
-/*
- * Markdown 编辑器跟着设置里的字体走。
- *
- * md-editor-rt 把字体栈写死在 `.md-editor` 上，得覆盖它；写成 `:root .md-editor`
- * 是因为编辑器的样式表是按需加载的独立分块（比本文件后加载），一样权重时后加载的
- * 赢，只有抬高权重才压得住。
- *
- * 这条规则必须放在 @layer 外面：本仓库实测 Tailwind 3 处理 @layer base {} 时会把
- * 带类选择器的规则整个丢掉（.md-editor、:root .md-editor，乃至随便一个 .probe
- * 都被静默删掉，只有 body / * 这类元素选择器留得下来），放在层外反而稳。
- *
- * 编辑区（CodeMirror 的 .cm-scroller）和代码块用的是权重更高的等宽规则，这里不碰，
- * 数字和代码仍然对齐。
- */
-:root .md-editor {
-  font-family: var(--app-font, inherit);
-}

@@ -34,6 +34,7 @@ export const tauri = {
   listStockRuns(stockCode: string, agentId: string, limit?: number) { return invoke<import("@/types").AgentRun[]>("list_stock_runs", { stockCode, agentId, limit: limit ?? 100 }); },
   getNoteAgentSession(noteId: string, agentId: string) { return invoke<string | null>("get_note_agent_session", { noteId, agentId }); },
   getStockAgentSession(stockCode: string, agentId: string) { return invoke<string | null>("get_stock_agent_session", { stockCode, agentId }); },
+  openNoteNative(id: string, reveal = false) { return invoke<void>("open_note_native", { id, reveal }); },
   getNoteFilePath(id: string) { return invoke<string | null>("get_note_file_path", { id }); },
   listLibraryRuns(libraryId: string, agentId: string, limit?: number) { return invoke<import("@/types").AgentRun[]>("list_library_runs", { libraryId, agentId, limit: limit ?? 100 }); },
   getLibraryAgentSession(libraryId: string, agentId: string) { return invoke<string | null>("get_library_agent_session", { libraryId, agentId }); },

@@ -12,6 +12,7 @@ import { tauri } from "@/lib/tauri";
 import type { AgentRun, Note } from "@/types";
 
 interface Props {
+  request?: { text: string };
   note: Note;
   /** 编辑器里当前的内容（可能含未保存改动），作为发给 agent 的上下文 */
   content: string;
@@ -43,7 +44,7 @@ function buildContext(note: Note, content: string, filePath: string | null): str
   ].join("\n");
 }
 
-export function NoteAgentChat({ note, content, onFinished }: Props) {
+export function NoteAgentChat({ note, content, onFinished, request }: Props) {
   const navigate = useNavigate();
   const agents = useAgents((s) => s.agents);
   const refreshAgents = useAgents((s) => s.refresh);
@@ -59,6 +60,7 @@ export function NoteAgentChat({ note, content, onFinished }: Props) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [filePath, setFilePath] = useState<string | null>(null);
   const [input, setInput] = useState("");
+  useEffect(() => { if (request) setInput(old => [old, request.text].filter(Boolean).join("\n\n")); }, [request]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
