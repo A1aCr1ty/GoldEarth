@@ -67,12 +67,22 @@ jobs:
       - name: Build web bundle
         run: pnpm --dir app build
 
-      - name: Generate Xcode project
+      - name: Fetch prebuilt XcodeGen
+        timeout-minutes: 3
         run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
-          cd ios && xcodegen generate
+          mkdir -p "$RUNNER_TEMP/xcodegen-bin"
+          curl -fL --retry 3 --connect-timeout 15 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen-bin/xcodegen.zip"
+          unzip -q -o "$RUNNER_TEMP/xcodegen-bin/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-bin"
+          chmod +x "$RUNNER_TEMP/xcodegen-bin/xcodegen/bin/xcodegen"
+          "$RUNNER_TEMP/xcodegen-bin/xcodegen/bin/xcodegen" --version
+
+      - name: Generate Xcode project
+        timeout-minutes: 2
+        run: |
+          cd ios && "$RUNNER_TEMP/xcodegen-bin/xcodegen/bin/xcodegen" generate
 
       - name: Build unsigned iOS device app
+        timeout-minutes: 12
         run: |
           BRIDGE_HOST="${{ (github.event_name == 'workflow_dispatch' && inputs.bridge_host) || vars.IOS_DEFAULT_BRIDGE_HOST || '' }}"
           xcodebuild \
