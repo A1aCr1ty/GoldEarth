@@ -17,7 +17,7 @@ function startServer(port = 0) {
     fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html><html><head><title>t</title></head><body>app</body></html>');
     fs.writeFileSync(path.join(dist, 'bridge-client.js'), 'window.__testBridge=1;');
     fs.writeFileSync(path.join(dist, 'assets', 'demo.mp4'), Buffer.from('0123456789'));
-    const pythonBin = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+    const pythonBin = process.env.PYTHON || 'python';
     const child = spawn(pythonBin, [path.join(root, 'scripts/ios_bridge.py'), '--host', '127.0.0.1', '--port', String(port), '--dist', dist, '--state-dir', tmp, '--quiet'], { stdio: ['ignore', 'pipe', 'pipe'] });
     let settled = false;
     let text = '';

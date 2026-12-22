@@ -30,23 +30,29 @@ PAIR_WINDOW_SECONDS = 300
 PAIR_MAX_FAILURES = 5
 
 
-def lan_ipv4_addresses() -> list[str]:
+def lan_ipv4_addresses(timeout: float = 1.0) -> list[str]:
     found: set[str] = set()
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.connect(("192.0.2.1", 80))
-            ip = sock.getsockname()[0]
-            if ip and not ip.startswith("127."):
-                found.add(ip)
-    except OSError:
-        pass
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if not ip.startswith("127."):
-                found.add(ip)
-    except OSError:
-        pass
+
+    def collect() -> None:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect(("192.0.2.1", 80))
+                ip = sock.getsockname()[0]
+                if ip and not ip.startswith("127."):
+                    found.add(ip)
+        except OSError:
+            pass
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ip = info[4][0]
+                if not ip.startswith("127."):
+                    found.add(ip)
+        except OSError:
+            pass
+
+    worker = threading.Thread(target=collect, daemon=True)
+    worker.start()
+    worker.join(timeout=timeout)
     return sorted(found, key=lambda ip: (not ip.startswith("192.168."), ip))
 
 

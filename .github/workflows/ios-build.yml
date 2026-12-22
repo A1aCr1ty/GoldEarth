@@ -48,11 +48,18 @@ jobs:
           cache: 'pnpm'
           cache-dependency-path: app/pnpm-lock.yaml
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Install frontend dependencies
         run: pnpm --dir app install --frozen-lockfile
 
       - name: Run mobile bridge and platform tests
         timeout-minutes: 4
+        env:
+          PYTHON: python
         run: |
           node --test app/tests/mobile.test.cjs scripts/ios-bridge.test.mjs
           python3 -m py_compile scripts/ios_bridge.py
