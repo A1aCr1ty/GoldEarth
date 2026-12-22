@@ -56,6 +56,22 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir app install --frozen-lockfile
 
+      - name: Diagnose Python bridge startup
+        timeout-minutes: 2
+        env:
+          PYTHON: python
+        run: |
+          set -x
+          which python
+          python -c "import sys; print(sys.executable, sys.version, flush=True)"
+          python scripts/ios_bridge.py --help
+          python scripts/ios_bridge.py --host 127.0.0.1 --port 0 --state-dir /tmp/ge-bridge-diag --dist app/dist --quiet > /tmp/ge-bridge-diag.log 2>&1 &
+          PID=$!
+          sleep 4
+          cat /tmp/ge-bridge-diag.log || true
+          ps -p $PID -o pid,stat,etime,command || true
+          kill -9 $PID 2>/dev/null || true
+
       - name: Run mobile bridge and platform tests
         timeout-minutes: 4
         env:
