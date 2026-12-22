@@ -111,8 +111,8 @@ test('debounces edits and saves all fields without resetting raw input', async (
   page.edit('first'); page.edit('latest');
   page.find(n => n.props?.placeholder === '标题').props.onChange({ target: { value: ' title ' } });
   page.find(n => n.props?.placeholder === '标签（逗号分隔）').props.onChange({ target: { value: 'one, two' } });
-  page.find(n => n.type === 'Select' && n.props.value === '__none__').props.onValueChange('work');
-  page.find(n => n.type === 'Select' && n.props.value === 'plain').props.onValueChange('todo');
+  page.find(n => n.type === 'FieldSelect' && n.props.value === '__none__').props.onValueChange('work');
+  page.find(n => n.type === 'FieldSelect' && n.props.value === 'plain').props.onValueChange('todo');
   page.render();
   await page.tick();
   assert.equal(page.writes.length, 1);
@@ -144,7 +144,7 @@ test('serializes slow saves and retains edits typed during the write', async () 
 test('flushes before switching notes and when leaving the page', async () => {
   const page = mount();
   page.edit('a draft');
-  const switching = page.find(n => n.type === 'button' && n.props.title === 'b').props.onClick();
+  const switching = page.find(n => n.type === 'PlainButton' && n.props.title === 'b').props.onClick();
   await switching; await page.settle();
   assert.equal(page.writes[0].id, 'a');
   assert.equal(page.writes[0].content, 'a draft');
@@ -161,7 +161,7 @@ test('pauses on conflicts and keeps the unsaved text', async () => {
   page.edit('keep this too'); await page.tick();
   assert.equal(page.writes.length, 1);
   assert.equal(page.find(n => n.type === 'Textarea').props.value, 'keep this too');
-  page.find(n => n.type === 'button' && n.props.title === 'b').props.onClick();
+  page.find(n => n.type === 'PlainButton' && n.props.title === 'b').props.onClick();
   await page.settle();
   assert.equal(page.store.currentId, 'a');
 });
@@ -256,8 +256,8 @@ test('search filters case-insensitively without switching or discarding the draf
   const search = page.find(n => n.props?.['aria-label'] === '搜索笔记');
   search.props.onChange({ target: { value: ' B ' } });
   page.render();
-  assert.equal(page.find(n => n.type === 'button' && n.props.title === 'a'), undefined);
-  assert.ok(page.find(n => n.type === 'button' && n.props.title === 'b'));
+  assert.equal(page.find(n => n.type === 'PlainButton' && n.props.title === 'a'), undefined);
+  assert.ok(page.find(n => n.type === 'PlainButton' && n.props.title === 'b'));
   assert.equal(page.store.currentId, 'a');
   assert.equal(page.find(n => n.type === 'Textarea').props.value, 'unsaved draft');
   await page.tick();

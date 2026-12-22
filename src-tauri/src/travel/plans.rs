@@ -42,7 +42,7 @@ pub(super) fn for_days(mut destination: Destination, days: usize) -> Result<Dest
         }
     }
     destination.days = days;
-    destination.intro = format!("{}天分区游览，以每天一个主要片区安排景点、当地餐饮和休息；周边游单独留出一天，可按天气、体力与预约情况互换。", days);
+
     destination.lodging_areas = extra.lodging_areas.clone();
     destination.reservations = extra.reservations.clone();
     destination.rainy_day = extra.rainy_day.clone();

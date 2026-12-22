@@ -1,3 +1,5 @@
+import { PageHeader } from "@/components/layout/PageHeader";
+import { PlainButton } from "@/components/ui/fields";
 import { useEffect } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -49,7 +51,7 @@ export default function ExplorePage() {
       {/* 头部原来写死 h-14 + 右侧 shrink-0：窗口一窄，右边的按钮组
           会被整页的 overflow-hidden 直接切掉。这里改成 min-h + 换行，
           窄窗口时按钮换到第二行，而不是被裁掉半个。 */}
-      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-4 py-2">
+      <PageHeader>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-base font-semibold">网上冲浪</h1>
           <p className="text-[0.6875rem] text-muted-foreground">
@@ -63,7 +65,7 @@ export default function ExplorePage() {
             <>
               <div className="mr-1 flex overflow-hidden rounded-md border">
                 {s.kinds.map((k) => (
-                  <button
+                  <PlainButton
                     key={k.value}
                     onClick={() => s.setKind(k.value)}
                     className={cn(
@@ -74,7 +76,7 @@ export default function ExplorePage() {
                     )}
                   >
                     {k.label}
-                  </button>
+                  </PlainButton>
                 ))}
               </div>
               <span className="mx-1 h-4 w-px shrink-0 bg-border" />
@@ -94,14 +96,14 @@ export default function ExplorePage() {
             <RefreshCw className={cn("h-3.5 w-3.5", anyLoading && "animate-spin")} /> 全部刷新
           </Button>
         </div>
-      </header>
+      </PageHeader>
 
       {/* 平台筛选：点一下增减对应卡片 */}
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-4 py-1.5">
         {s.sources.map((src) => {
           const on = s.active.includes(src.value);
           return (
-            <button
+            <PlainButton
               key={src.value}
               onClick={() => s.toggleSource(src.value)}
               className={cn(
@@ -121,7 +123,7 @@ export default function ExplorePage() {
               {src.needsCookie && (
                 <span className="text-[0.625rem] opacity-70">{src.cookieReady ? "· 已配置" : "· 需 Cookie"}</span>
               )}
-            </button>
+            </PlainButton>
           );
         })}
         <span className="ml-auto text-[0.6875rem] text-muted-foreground">

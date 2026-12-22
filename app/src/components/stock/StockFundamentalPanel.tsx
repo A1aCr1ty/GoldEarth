@@ -1,3 +1,5 @@
+import { DataTable, PlainButton } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink, RefreshCw, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -96,11 +98,11 @@ export function StockFundamentalPanel({ onAskAgent }: { onAskAgent: () => void }
 
   return <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
-      <select aria-label="财报分析股票" value={current} onChange={event => setCurrent(event.target.value)}
+      <FieldSelect aria-label="财报分析股票" value={current} onChange={event => setCurrent(event.target.value)}
         className="h-8 min-w-40 rounded-md border bg-background px-2 text-xs">
         <option value="">选择股票</option>
         {watchlist.map(item => <option key={item.code} value={item.code}>{item.name || item.code} · {item.code.slice(2)}</option>)}
-      </select>
+      </FieldSelect>
       <div className="w-56 [&>div]:border-0 [&>div]:p-0"><StockSearch items={watchlist} onAdd={async stock => {
         const added = await addWatch(stock.code, stock.name);
         if (added) setCurrent(stock.code);
@@ -177,7 +179,7 @@ export function StockFundamentalPanel({ onAskAgent }: { onAskAgent: () => void }
           <h3 className="font-semibold">机构研究方法 · 3—12个月投资价值</h3>
           <p className="mt-1 text-muted-foreground">借鉴公开研究的分析结构。下方数值来自公司财报；资料入口并不代表这些机构已对当前股票给出观点。</p>
           <div className="mt-3 grid gap-3 lg:grid-cols-2">{researchChecklist(analysis).map(item => <div key={item.title} className="rounded border p-3"><h4 className="font-medium">{item.title}</h4><p className="mt-2 leading-5">{item.evidence}</p><p className="mt-1 leading-5 text-muted-foreground">{item.next}</p></div>)}</div>
-          <details className="mt-3"><summary className="cursor-pointer">机构资料与核验范围</summary>{institutionalSources.map(source => <div key={source.url} className="mt-3 border-t pt-2"><button className="text-left underline" onClick={() => void open(source.url, source.title)}>{source.institution} · {source.title}</button><p className="mt-1 text-muted-foreground">{source.published ? `发布 ${source.published}` : '动态资料入口'} · 核验 {source.reviewed} · {source.access} · {source.kind}</p><p className="mt-1">{source.lesson}</p></div>)}</details>
+          <details className="mt-3"><summary className="cursor-pointer">机构资料与核验范围</summary>{institutionalSources.map(source => <div key={source.url} className="mt-3 border-t pt-2"><PlainButton className="text-left underline" onClick={() => void open(source.url, source.title)}>{source.institution} · {source.title}</PlainButton><p className="mt-1 text-muted-foreground">{source.published ? `发布 ${source.published}` : '动态资料入口'} · 核验 {source.reviewed} · {source.access} · {source.kind}</p><p className="mt-1">{source.lesson}</p></div>)}</details>
         </section>
         <section className="grid gap-4 lg:grid-cols-2">
           <div className="rounded-lg border bg-card p-4"><h3 className="font-semibold">关键优势</h3>
@@ -189,8 +191,8 @@ export function StockFundamentalPanel({ onAskAgent }: { onAskAgent: () => void }
 
         <section className="overflow-hidden rounded-lg border bg-card">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3"><div><h3 className="font-semibold">历史定期报告主要指标</h3><p className="mt-1 text-[0.6875rem] text-muted-foreground">金额按人民币元换算为万 / 亿；利润与现金流均为年初至报告期累计值。</p></div>
-            <button className="inline-flex items-center gap-1 text-primary hover:underline" onClick={() => void open(data.financial!.sourceUrl, `${data.financial!.name} 财务数据来源`)}>查看数据来源 <ExternalLink className="h-3 w-3" /></button></div>
-          <div className="overflow-x-auto"><table className="w-full min-w-[76rem] border-collapse text-right text-[0.6875rem]">
+            <PlainButton className="inline-flex items-center gap-1 text-primary hover:underline" onClick={() => void open(data.financial!.sourceUrl, `${data.financial!.name} 财务数据来源`)}>查看数据来源 <ExternalLink className="h-3 w-3" /></PlainButton></div>
+          <div className="overflow-x-auto"><DataTable className="w-full min-w-[76rem] border-collapse text-right text-[0.6875rem]">
             <thead className="bg-muted/50 text-muted-foreground"><tr>{["报告期", "营业总收入", "营收同比", "归母净利润", "净利同比", "扣非净利润", "经营现金流", "EPS(元)", "ROE", "毛利率", "净利率", "资产负债率"].map(label => <th key={label} className="whitespace-nowrap px-3 py-2 font-medium first:text-left">{label}</th>)}</tr></thead>
             <tbody>{data.financial.reports.map(report => <tr key={report.reportDate} className={`border-t ${report.reportDate === analysis.report.reportDate ? "bg-accent/40" : ""}`}>
               <td className="whitespace-nowrap px-3 py-2 text-left"><div className="font-medium">{report.reportDateName || report.reportDate}</div><div className="text-muted-foreground">公告 {report.noticeDate || "--"}</div></td>
@@ -200,7 +202,7 @@ export function StockFundamentalPanel({ onAskAgent }: { onAskAgent: () => void }
               <Cell value={fixed(report.eps)} /><Cell value={numberText(report.roeWeighted, "%")} /><Cell value={numberText(report.grossMargin, "%")} />
               <Cell value={numberText(report.netMargin, "%")} /><Cell value={numberText(report.debtRatio, "%")} />
             </tr>)}</tbody>
-          </table></div>
+          </DataTable></div>
         </section>
 
         <section className="rounded-lg border bg-card p-4"><h3 className="font-semibold">评分规则与实际结果</h3><p className="mt-1 text-muted-foreground">得分按可用指标权重归一化；可用权重不足 50% 时不评分。简单年化 ROE 只用于初筛，未考虑季节性。</p>

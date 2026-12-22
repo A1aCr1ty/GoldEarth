@@ -1,3 +1,4 @@
+import { PlainButton } from "@/components/ui/fields";
 import { useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, type LucideIcon } from "lucide-react";
@@ -23,8 +24,8 @@ export function ArcMenu({ menu, close }: { menu: Popup; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [sub, setSub] = useState<Action>();
   const panel = useRef<HTMLDivElement>(null);
-  const anchor = useRef<HTMLButtonElement>();
-  const timer = useRef<number>();
+  const anchor = useRef<HTMLButtonElement>(undefined);
+  const timer = useRef<number>(undefined);
   const keyboard = useRef(false);
   function open(item: Action, row: HTMLButtonElement, focus: boolean) {
     clearTimeout(timer.current);
@@ -89,7 +90,7 @@ export function ArcMenu({ menu, close }: { menu: Popup; close: () => void }) {
   }
   function list(items: Actions, nested = false) {
     return items.map((item,i) => item ?
-      <button role="menuitem" key={i} disabled={item.disabled} data-danger={item.danger}
+      <PlainButton role="menuitem" key={i} disabled={item.disabled} data-danger={item.danger}
         aria-haspopup={item.children ? "menu" : undefined} aria-expanded={item.children ? item === sub : undefined}
         onPointerEnter={e => {
           clearTimeout(timer.current);
@@ -101,15 +102,15 @@ export function ArcMenu({ menu, close }: { menu: Popup; close: () => void }) {
         {item.icon ? <item.icon /> : <span className="arc-dot" style={{ background: item.color }} />}
         <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
         {item.hint && <kbd>{item.hint}</kbd>}{item.children && <ChevronRight />}
-      </button> : <hr key={i} />);
+      </PlainButton> : <hr key={i} />);
   }
   function prevent(e: MouseEvent) { e.stopPropagation(); e.preventDefault(); }
   return createPortal(<>
     <div className="arc-popup" ref={ref} role="menu" tabIndex={-1} onScroll={() => setSub(undefined)}
       onContextMenu={prevent} onKeyDown={keys}>
       {menu.quick && <div className="arc-quick">{menu.quick.map(item =>
-        <button key={item.label} role="menuitem" disabled={item.disabled} title={item.label} aria-label={item.label}
-          onClick={() => choose(item)}>{item.icon && <item.icon />}</button>)}</div>}
+        <PlainButton key={item.label} role="menuitem" disabled={item.disabled} title={item.label} aria-label={item.label}
+          onClick={() => choose(item)}>{item.icon && <item.icon />}</PlainButton>)}</div>}
       {list(menu.items)}
     </div>
     {sub?.children && <div className="arc-popup arc-sub" ref={panel} role="menu" tabIndex={-1} aria-label={sub.label}

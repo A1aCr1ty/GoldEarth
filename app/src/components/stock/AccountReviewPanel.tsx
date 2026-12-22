@@ -1,3 +1,5 @@
+import { FieldInput } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, FileDown, Loader2, MessageSquarePlus, Send, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -168,14 +170,14 @@ export function AccountReviewPanel({ account, quotes, quoteError }: { account: S
     <CardContent className="space-y-3">
       {enabledAgents.length ? <>
         <div className="flex flex-wrap gap-2">
-          <select aria-label="复盘 Agent" className={selectClass} value={agentId} disabled={busy} onChange={(e) => setAgentId(e.target.value)}>{enabledAgents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-          <select aria-label="复盘范围" className={selectClass} value={focus} disabled={busy} onChange={(e) => setFocus(e.target.value)}><option value="all">全部账户持仓与交易</option>{securityOptions.map(([code, name]) => <option key={code} value={code}>{name} · {code}</option>)}</select>
-          <select aria-label="计划持有周期" className={selectClass} value={horizon} disabled={busy} onChange={(e) => setHorizon(e.target.value)}><option value="">持有周期：未设置</option>{["短线（数日）", "波段（数周）", "中长期（数月及以上）"].map((v) => <option key={v}>{v}</option>)}</select>
-          <select aria-label="风险预算" className={selectClass} value={riskBudget} disabled={busy} onChange={(e) => setRiskBudget(e.target.value)}><option value="">风险预算：未设置</option>{["保守，优先控制回撤", "均衡，接受中等波动", "积极，接受较高波动"].map((v) => <option key={v}>{v}</option>)}</select>
+          <FieldSelect aria-label="复盘 Agent" className={selectClass} value={agentId} disabled={busy} onChange={(e) => setAgentId(e.target.value)}>{enabledAgents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</FieldSelect>
+          <FieldSelect aria-label="复盘范围" className={selectClass} value={focus} disabled={busy} onChange={(e) => setFocus(e.target.value)}><option value="all">全部账户持仓与交易</option>{securityOptions.map(([code, name]) => <option key={code} value={code}>{name} · {code}</option>)}</FieldSelect>
+          <FieldSelect aria-label="计划持有周期" className={selectClass} value={horizon} disabled={busy} onChange={(e) => setHorizon(e.target.value)}><option value="">持有周期：未设置</option>{["短线（数日）", "波段（数周）", "中长期（数月及以上）"].map((v) => <option key={v}>{v}</option>)}</FieldSelect>
+          <FieldSelect aria-label="风险预算" className={selectClass} value={riskBudget} disabled={busy} onChange={(e) => setRiskBudget(e.target.value)}><option value="">风险预算：未设置</option>{["保守，优先控制回撤", "均衡，接受中等波动", "积极，接受较高波动"].map((v) => <option key={v}>{v}</option>)}</FieldSelect>
           <Button size="sm" variant="ghost" disabled={busy || loadingHistory} onClick={handleNewSession}><MessageSquarePlus className="h-3.5 w-3.5" />新会话</Button>
         </div>
         <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-md border bg-muted/20 p-3 text-xs leading-5">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={autoPlan} onChange={(e) => {
+          <FieldInput type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={autoPlan} onChange={(e) => {
             const checked = e.target.checked;
             setAutoPlan(checked);
             saveAutoSyncConfig({ generatePlan: checked, planAgentId: agentId, planHorizon: horizon, planRiskBudget: riskBudget });
@@ -204,7 +206,7 @@ export function AccountReviewPanel({ account, quotes, quoteError }: { account: S
         <DialogHeader><DialogTitle>生成操作方案文件</DialogTitle><DialogDescription>把持仓快照、本次 AI 分析原文与执行前核对清单整理为 Markdown 文件，保存到当前存储位置的 vault 分类目录，可在「分类 / 笔记」页继续编辑。</DialogDescription></DialogHeader>
         <div className="space-y-3 py-1">
           <label className="block space-y-1.5 text-sm"><span>文件标题</span><Input value={exportTitle} onChange={(e) => setExportTitle(e.target.value)} /></label>
-          <label className="block space-y-1.5 text-sm"><span>保存到分类</span><select aria-label="保存到分类" className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={exportCategory} onChange={(e) => setExportCategory(e.target.value)}><option value="__unassigned__">未分类</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <label className="block space-y-1.5 text-sm"><span>保存到分类</span><FieldSelect aria-label="保存到分类" className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={exportCategory} onChange={(e) => setExportCategory(e.target.value)}><option value="__unassigned__">未分类</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</FieldSelect></label>
           <p className="text-xs leading-5 text-muted-foreground">文件只包含账户名称与持仓快照，不写入账号。AI 分析可能存在错误，文件末尾已附执行前核对项与风险提示。</p>
         </div>
         {exportError && <p role="alert" className="text-sm text-destructive">{exportError}</p>}

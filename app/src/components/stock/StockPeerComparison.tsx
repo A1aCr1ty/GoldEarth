@@ -1,3 +1,5 @@
+import { DataTable } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -171,10 +173,10 @@ export function StockPeerComparison({ current }: {
   return <section className="space-y-3 rounded-lg border bg-card p-4">
     <div className="flex flex-wrap items-center gap-2">
       <div className="mr-auto"><h2 className="text-base font-semibold">Agent 同行业筛选与基本面对比</h2><p className="mt-1 text-[0.6875rem] text-muted-foreground">Agent自动判断细分行业并选择最多4家同行，无需人工添加；应用另行获取真实财报和行情，不采用Agent自报数值。</p></div>
-      <select aria-label="同行筛选 Agent" className="h-8 rounded border bg-background px-2 text-xs" value={agentId} disabled={busy} onChange={event => { setAgentId(event.target.value); localStorage.setItem("goldearth.stockAgentId", event.target.value); }}>
+      <FieldSelect aria-label="同行筛选 Agent" className="h-8 rounded border bg-background px-2 text-xs" value={agentId} disabled={busy} onChange={event => { setAgentId(event.target.value); localStorage.setItem("goldearth.stockAgentId", event.target.value); }}>
         {!enabledAgents.length && <option value="">请先配置 Agent</option>}
         {enabledAgents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-      </select>
+      </FieldSelect>
       <Button size="sm" disabled={!agentId || busy} onClick={() => void selectPeers()}><Sparkles className="h-3.5 w-3.5" />{busy ? "Agent筛选中…" : peers.length ? "重新筛选并对比" : "Agent筛选同行并对比"}</Button>
       {busy && <Button size="sm" variant="outline" onClick={() => { if (runId) void cancelAgent(runId).catch(e => setError(String(e))); }}><Square className="h-3 w-3" />停止</Button>}
       <Button size="sm" variant="outline" disabled={!peers.length || loading || busy} onClick={() => setRevision(value => value + 1)}><RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />刷新财报行情</Button>
@@ -189,7 +191,7 @@ export function StockPeerComparison({ current }: {
     {industry && <p><b>Agent判断的细分行业：{industry}</b><span className="ml-2 text-muted-foreground">行业关系为Agent判断，并非交易所行业分类。</span></p>}
     {peers.length > 0 && <>
       <p className="leading-5">当前 PE 较同行中位数{relative(currentPe, medians.pe)}，PB {relative(currentPb, medians.pb)}；年化 ROE {roeDifference === null ? "待比较" : `${roeDifference >= 0 ? "高" : "低"} ${Math.abs(roeDifference).toFixed(2)} 个百分点`}。这些只是组内数值差异，不直接代表高估、低估或买卖建议。</p>
-      <div className="overflow-x-auto"><table className="w-full min-w-[1180px] text-left"><thead className="border-y bg-muted/40 text-muted-foreground"><tr>{["公司 / 报告期", "现价 / 当日", "PE / PB", "营收同比", "归母净利同比", "年化ROE", "毛利率", "资产负债率", "基本面评分", "Agent同行理由"].map(label => <th className="px-3 py-2 font-medium" key={label}>{label}</th>)}</tr></thead><tbody>
+      <div className="overflow-x-auto"><DataTable className="w-full min-w-[1180px] text-left"><thead className="border-y bg-muted/40 text-muted-foreground"><tr>{["公司 / 报告期", "现价 / 当日", "PE / PB", "营收同比", "归母净利同比", "年化ROE", "毛利率", "资产负债率", "基本面评分", "Agent同行理由"].map(label => <th className="px-3 py-2 font-medium" key={label}>{label}</th>)}</tr></thead><tbody>
         {companies.map(company => <tr className={`border-b ${company.current ? "bg-accent/30" : ""}`} key={company.code}>
           <td className="px-3 py-2"><b>{company.name}{company.current ? "（当前）" : ""}</b><div className="mt-1 text-muted-foreground">{company.code.slice(2)} · {company.analysis?.report.reportDate ?? "无有效财报"}</div>{company.error && <div className="mt-1 text-destructive">{company.error}</div>}</td>
           <td className="px-3 py-2">{positive(company.quote?.price)?.toFixed(2) ?? "—"}<div className="mt-1 text-muted-foreground">{percent(company.quote?.changePct)}</div></td>
@@ -203,7 +205,7 @@ export function StockPeerComparison({ current }: {
           <td className="max-w-xs px-3 py-2 leading-5">{company.current ? "—" : company.reason}</td>
         </tr>)}
         <tr className="border-b bg-muted/20 font-medium"><td className="px-3 py-2">同行中位数（不含当前）</td><td className="px-3 py-2">—</td><td className="px-3 py-2">{text(medians.pe)} / {text(medians.pb)}</td><td className="px-3 py-2">{percent(medians.revenue)}</td><td className="px-3 py-2">{percent(medians.profit)}</td><td className="px-3 py-2">{percent(medians.roe)}</td><td className="px-3 py-2">{percent(medians.margin)}</td><td className="px-3 py-2">{percent(medians.debt)}</td><td className="px-3 py-2">{text(medians.score, 0)}</td><td /></tr>
-      </tbody></table></div>
+      </tbody></DataTable></div>
       <p className="text-[0.6875rem] leading-5 text-muted-foreground">ROE为报告期简单年化参考；增长、利润率和负债率均沿用各公司最新有效报告，报告期可能不同。PE/PB使用最新可取得报价，亏损或无效估值显示为“—”。跨公司比较还需核对业务结构、会计口径和行业周期。</p>
     </>}
     {(run || agentOutput) && <details className="text-[0.6875rem]"><summary className="cursor-pointer text-muted-foreground">查看Agent筛选原始回复</summary><pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-all rounded bg-muted/30 p-3">{run?.output || run?.error || agentOutput || "等待回复…"}</pre></details>}

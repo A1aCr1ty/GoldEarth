@@ -1,3 +1,4 @@
+import { FieldInput } from "@/components/ui/fields";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
@@ -47,7 +48,7 @@ export function StrategyPlatform({ onOpenStock }: { onOpenStock: () => void }) {
 
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-xs">
-      <label><input type="checkbox" checked={auto} onChange={e => { setAuto(e.target.checked); localStorage.setItem('strategy.auto.enabled', String(e.target.checked)); }} />工作日16点后自动复盘（应用需运行）</label>
+      <label><FieldInput type="checkbox" checked={auto} onChange={e => { setAuto(e.target.checked); localStorage.setItem('strategy.auto.enabled', String(e.target.checked)); }} />工作日16点后自动复盘（应用需运行）</label>
       <span className="mr-auto text-muted-foreground">模型 {snapshot.adaptive.universe} 只 · 截至 {snapshot.adaptive.asof} · 原基线 {snapshot.results.universe} 只／{snapshot.results.asof} · 信号同步账户</span>
       <Button size="sm" variant="outline" disabled={!current} onClick={() => frame.current?.contentWindow?.postMessage({ type: "strategy-filter", code: current?.replace(/^(sh|sz|bj)/, "") }, "*")}>筛选当前股票</Button>
       <Button size="sm" disabled={busy || !isTauri()} onClick={() => void review()}>{busy ? "正在更新行情与回测…" : "更新并复盘"}</Button>

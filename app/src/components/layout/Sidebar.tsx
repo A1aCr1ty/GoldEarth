@@ -1,6 +1,8 @@
+import { PlainButton } from "@/components/ui/fields";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { NavLink } from "react-router-dom";
-import { ChevronRight, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { NavLink as MenuItem, TextInput, Tooltip, ActionIcon } from "@mantine/core";
+import { NavLink, useNavigate } from "react-router-dom";
+import { Globe2, ChevronRight, PanelLeftClose, PanelLeftOpen, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   NAV_TREE, SIDEBAR_COLLAPSED_KEY, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_KEYBOARD_STEP,
@@ -11,7 +13,7 @@ import {
 } from "@/lib/sidebar";
 import {
   Martini, ChefHat, Dumbbell, Bot, BookOpen, Building2, Car, Compass, FileText, FolderTree, Gem, LayoutDashboard,
-  Network, Search, Settings as SettingsIcon, Tags, TrendingUp, CircleDot, Music2, Wallet, Clapperboard,
+  Network, Settings as SettingsIcon, Tags, TrendingUp, CircleDot, Music2, Wallet, Clapperboard,
 } from "lucide-react";
 
 const ICONS: Record<SidebarIconName, typeof Compass> = {
@@ -38,25 +40,62 @@ const ICONS: Record<SidebarIconName, typeof Compass> = {
   video: Clapperboard,
 };
 
-/** 图标栏里的悬浮提示：折叠后没有文字，hover 才能知道是哪一页 */
-function Tip({ label }: { label: string }) {
-  return (
-    <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground opacity-0 shadow-md transition-opacity group-hover:opacity-100">
-      {label}
-    </span>
-  );
+function searchPages(nodes: SidebarNode[], query: string): SidebarLeaf[] {
+  return nodes.flatMap(node => isGroup(node)
+    ? searchPages(node.children, query)
+    : [node].filter(page => [page.label, page.hint, page.to].join(" ").toLowerCase().includes(query)));
 }
 
 export function Sidebar() {
-  // 侧栏宽度、折叠状态、展开的目录都落在 localStorage：窗口大小会变，
-  // 但用户调好的宽度不该每次启动都重置
+  const navigate = useNavigate();
+  const [search, setSearch] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const query = search.trim().toLowerCase();
+  const results = useMemo(() => (query ? searchPages(NAV_TREE, query) : []), [query]);
   const [width, setWidth] = useState(() => readSidebarWidth(window.localStorage));
   const [collapsed, setCollapsed] = useState(() => readSidebarCollapsed(window.localStorage));
+  const [resizing, setResizing] = useState(false);
   const [openGroups, setOpenGroups] = useState<string[]>(() => readOpenGroups(window.localStorage));
   const [pathname, setPathname] = useState(() => window.location.hash.slice(1) || "/home");
   const asideRef = useRef<HTMLElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const pendingSearchFocus = useRef(false);
 
-  // 路由变了就同步高亮：侧栏读 hash，避免再引入一层路由状态
+  const focusPageSearch = useCallback(() => {
+    setCollapsed((prev) => {
+      if (prev) {
+        writeJson(window.localStorage, SIDEBAR_COLLAPSED_KEY, false);
+        pendingSearchFocus.current = true;
+      }
+      return prev ? false : prev;
+    });
+    window.requestAnimationFrame(() => {
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!collapsed && pendingSearchFocus.current) {
+      pendingSearchFocus.current = false;
+      searchRef.current?.focus();
+    }
+  }, [collapsed]);
+
+  // "/" 快速聚焦页面搜索（输入框或弹窗内不抢占），方便一键跳到任意页面
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key !== "/" || document.querySelector('[role="dialog"]')) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      event.preventDefault();
+      focusPageSearch();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [focusPageSearch]);
+
   useEffect(() => {
     const sync = () => setPathname(window.location.hash.slice(1) || "/home");
     sync();
@@ -72,7 +111,6 @@ export function Sidebar() {
     });
   }, []);
 
-  /** 展开态 = 手动展开 ∪ 当前路由的祖先链，保证深层链接点进来能看见自己 */
   const openSet = useMemo(
     () => resolveOpen(NAV_TREE, pathname, openGroups),
     [pathname, openGroups]
@@ -80,8 +118,6 @@ export function Sidebar() {
 
   const effectiveWidth = collapsed ? SIDEBAR_RAIL_WIDTH : width;
 
-  /* 拖动右边框改宽度：跟着指针走，按帧节流，写入前先夹到合法区间。
-     指针松开、取消或者移出窗口都要收尾，否则光标会一直卡在 resizing 状态。 */
   const startResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const startX = event.clientX;
@@ -90,6 +126,7 @@ export function Sidebar() {
     target.setPointerCapture?.(event.pointerId);
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
+    setResizing(true);
 
     let frame = 0;
     let latestX = startX;
@@ -104,6 +141,7 @@ export function Sidebar() {
     };
     const finish = () => {
       if (frame !== 0) window.cancelAnimationFrame(frame);
+      setResizing(false);
       setWidth((current) => {
         writeJson(window.localStorage, SIDEBAR_WIDTH_KEY, current);
         return current;
@@ -120,13 +158,11 @@ export function Sidebar() {
     window.addEventListener("pointercancel", finish);
   }, [width]);
 
-  /** 双击边框回到默认宽度 */
   const onHandleDoubleClick = useCallback(() => {
     setWidth(SIDEBAR_DEFAULT_WIDTH);
     writeJson(window.localStorage, SIDEBAR_WIDTH_KEY, SIDEBAR_DEFAULT_WIDTH);
   }, []);
 
-  /** 键盘也能调宽度：聚焦边框后用左右方向键 */
   const onHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
@@ -146,47 +182,21 @@ export function Sidebar() {
     });
   }, []);
 
-  const renderLeaf = (leaf: SidebarLeaf, depth: number) => {
+  const renderLeaf = (leaf: SidebarLeaf, depth: number, highlighted = false) => {
     const Icon = leaf.icon ? ICONS[leaf.icon] : null;
-    if (collapsed) {
-      return (
-        <NavLink
-          key={leaf.to}
-          to={leaf.to}
-          title={leaf.hint ?? leaf.label}
-          className={({ isActive }) =>
-            cn(
-              "group relative flex h-9 w-full items-center justify-center rounded-md transition-colors",
-              isActive
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-            )
-          }
-        >
-          {Icon ? <Icon className="h-4 w-4" /> : <span className="h-4 w-4" />}
-          <Tip label={leaf.hint ?? leaf.label} />
-        </NavLink>
-      );
-    }
+    const icon = Icon ? <Icon size={16} strokeWidth={1.75} /> : null;
+    if (collapsed) return (
+      <Tooltip key={leaf.to} label={leaf.label} position="right" withArrow events={{ hover: true, focus: true, touch: false }}>
+        <NavLink aria-label={leaf.label} to={leaf.to} className="menu-entry flex h-9 w-10 items-center justify-center">{icon}</NavLink>
+      </Tooltip>
+    );
     return (
-      <NavLink
-        key={leaf.to}
-        to={leaf.to}
-        title={leaf.hint ?? leaf.label}
-        // 层级用缩进表示：目录可以继续往下嵌套，缩进就跟着 depth 走
-        style={{ paddingLeft: `${0.75 + depth * 0.75}rem` }}
-        className={({ isActive }) =>
-          cn(
-            "flex items-center gap-2 rounded-md py-2 pr-3 text-sm transition-colors",
-            isActive
-              ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-          )
-        }
-      >
-        {Icon ? <Icon className="h-4 w-4 shrink-0" /> : <span className="h-4 w-4 shrink-0" />}
-        <span className="truncate">{leaf.label}</span>
-      </NavLink>
+      <MenuItem component={NavLink} key={leaf.to} to={leaf.to}
+        title={leaf.hint ?? leaf.label} label={leaf.label} leftSection={icon}
+        onClick={() => { setSearch(""); setActiveIndex(0); }}
+        className={cn("menu-entry", highlighted && "menu-entry-highlighted")}
+        style={{ paddingLeft: `${0.625 + depth * 0.875}rem`, paddingRight: "0.75rem" }}
+        classNames={{ label: "truncate", body: "min-w-0" }} />
     );
   };
 
@@ -196,61 +206,129 @@ export function Sidebar() {
     const active = containsRoute(node, pathname);
 
     if (collapsed) {
-      // 图标栏放不下多级目录：折叠时把整棵子树摊平成一列图标
       return (
-        <div key={node.id} className="space-y-0.5">
+        <div key={node.id} className="flex flex-col items-center gap-1">
           {node.children.map((child) => renderNode(child, 0))}
         </div>
       );
     }
 
+    const GroupIcon = node.icon ? ICONS[node.icon] : null;
+
     return (
-      <div key={node.id}>
-        <button
+      <div key={node.id} className={cn(depth === 0 && "pt-1 first:pt-0")}>
+        <PlainButton
           type="button"
           onClick={() => toggleGroup(node.id)}
           aria-expanded={open}
           title={node.label}
-          style={{ paddingLeft: `${0.5 + depth * 0.75}rem` }}
+          style={{ paddingLeft: `${0.625 + depth * 0.875}rem` }}
           className={cn(
-            "flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-sm transition-colors",
-            active ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+            "menu-group-toggle flex w-full items-center gap-2 rounded-lg py-1.5 pr-2.5 text-xs font-medium transition-colors",
+            active ? "text-foreground" : ""
           )}
         >
-          <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-90")} />
-          <span className="truncate">{node.label}</span>
-          {/* 当前路由在这棵子树里时给个竖条，滚到很长的目录里也能一眼找到 */}
-          {active && !open && <span className="ml-auto h-4 w-0.5 rounded-full bg-primary" />}
-        </button>
+          {GroupIcon && <GroupIcon className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.8} />}
+          <span className="min-w-0 flex-1 truncate tracking-wide">{node.label}</span>
+          {active && !open && <span className="ml-auto mr-1 h-1.5 w-1.5 rounded-full bg-primary" />}
+          <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 opacity-60 transition-transform duration-200", open && "rotate-90")} />
+        </PlainButton>
         {open && <div className="mt-0.5 space-y-0.5">{node.children.map((child) => renderNode(child, depth + 1))}</div>}
       </div>
     );
+  };
+
+  const renderCollapsedTree = () => {
+    const sections: { key: string; items: React.ReactNode[] }[] = [];
+    NAV_TREE.forEach((node) => {
+      const leaves: React.ReactNode[] = [];
+      const collect = (n: SidebarNode) => {
+        if (isGroup(n)) n.children.forEach(collect);
+        else leaves.push(renderLeaf(n, 0));
+      };
+      collect(node);
+      sections.push({ key: node.id, items: leaves });
+    });
+    return sections.map((section, index) => (
+      <div key={section.key} className={cn("flex flex-col items-center gap-1", index > 0 && "mt-2 border-t border-border/60 pt-2")}>
+        {section.items}
+      </div>
+    ));
   };
 
   return (
     <aside
       ref={asideRef}
       style={{ width: effectiveWidth }}
-      className="relative flex shrink-0 flex-col border-r bg-card transition-[width] duration-150"
+      className={cn(
+        "workspace-nav relative flex shrink-0 flex-col border-r border-border/80 bg-card",
+        resizing ? "select-none transition-none" : "transition-[width] duration-200 ease-out"
+      )}
     >
-      <div className={cn("flex h-14 shrink-0 items-center border-b", collapsed ? "justify-center px-0" : "gap-1 px-3")}>
-        {!collapsed && <span className="flex-1 truncate text-lg font-semibold tracking-tight">GoldEarth</span>}
-        <button
-          type="button"
-          onClick={toggleCollapsed}
+      <div className={cn("flex shrink-0 items-center", collapsed ? "h-16 justify-center px-0" : "gap-2 px-4")}>
+        {!collapsed && (
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
+              <Globe2 className="h-[1.125rem] w-[1.125rem]" strokeWidth={2} />
+            </span>
+            <span className="truncate text-[0.95rem] font-semibold tracking-tight">GoldEarth</span>
+          </div>
+        )}
+        <ActionIcon variant="subtle" color="gray" size="sm"
+          onClick={() => { setSearch(""); toggleCollapsed(); }}
           title={collapsed ? "展开侧栏" : "收起侧栏"}
           aria-label={collapsed ? "展开侧栏" : "收起侧栏"}
-          className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+          className="text-muted-foreground hover:text-foreground"
         >
           {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-        </button>
+        </ActionIcon>
       </div>
-      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-        {NAV_TREE.map((group) => renderNode(group, 0))}
+      {!collapsed && <div className="px-3 pb-2">
+        <TextInput size="xs" radius="lg"
+          aria-label="搜索页面" placeholder="搜索页面" leftSection={<Search size={14} />}
+          value={search} ref={searchRef}
+          onChange={e => { setSearch(e.currentTarget.value); setActiveIndex(0); }}
+          onKeyDown={e => {
+            if (e.key === "ArrowDown" && results.length) {
+              e.preventDefault();
+              setActiveIndex(i => (i + 1) % results.length);
+            } else if (e.key === "ArrowUp" && results.length) {
+              e.preventDefault();
+              setActiveIndex(i => (i - 1 + results.length) % results.length);
+            } else if (e.key === "Enter" && results.length) {
+              e.preventDefault();
+              const target = results[activeIndex] ?? results[0];
+              navigate(target.to);
+              setSearch("");
+              setActiveIndex(0);
+              searchRef.current?.blur();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              setSearch("");
+              setActiveIndex(0);
+              e.currentTarget.blur();
+            }
+          }}
+          rightSection={search
+            ? <ActionIcon size="xs" color="gray" variant="subtle" radius="xl" aria-label="清空搜索" onClick={() => { setSearch(""); setActiveIndex(0); }}><X size={12} /></ActionIcon>
+            : <kbd className="rounded border border-border/80 bg-card px-1.5 py-0.5 font-sans text-[0.625rem] leading-none text-muted-foreground/80">/</kbd>}
+          classNames={{ input: "border-transparent bg-sunken pl-8 pr-9 text-foreground placeholder:text-muted-foreground/75 focus:border-primary/50 focus:bg-card", section: "pointer-events-none data-[position=right]:pointer-events-auto" }}
+        />
+      </div>}
+      <nav aria-label="主导航" className={cn("min-h-0 flex-1 space-y-1 overflow-y-auto", collapsed ? "p-1.5" : "px-2.5 pb-2")}>
+        {query
+          ? (results.length
+            ? results.map((leaf, i) => renderLeaf(leaf, 0, i === activeIndex))
+            : null)
+          : collapsed
+            ? renderCollapsedTree()
+            : NAV_TREE.map(group => renderNode(group, 0))}
+        {query && !results.length && <p role="status" className="px-2 py-4 text-center text-xs text-muted-foreground">没有匹配的页面</p>}
       </nav>
       {!collapsed && (
-        <div className="border-t p-3 text-xs text-muted-foreground">
-          <span className="line-clamp-2">本地优先 · 离线可用</span>
+        <div className="flex items-center gap-2 border-t border-border/70 px-4 py-3 text-[0.6875rem] text-muted-foreground">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+          <span>本地优先 · 离线可用</span>
         </div>
       )}
       {!collapsed && (
@@ -266,7 +344,10 @@ export function Sidebar() {
           onDoubleClick={onHandleDoubleClick}
           onKeyDown={onHandleKeyDown}
           title="拖动调整宽度，双击恢复默认"
-          className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize bg-transparent transition-colors hover:bg-primary/40 focus-visible:bg-primary/40 focus-visible:outline-none"
+          className={cn(
+            "absolute right-0 top-0 h-full w-1.5 cursor-col-resize transition-colors focus-visible:outline-none",
+            resizing ? "bg-primary/50" : "bg-transparent hover:bg-primary/30 focus-visible:bg-primary/30"
+          )}
         />
       )}
     </aside>

@@ -1,11 +1,4 @@
-import * as React from "react";
-import { cn } from "@/lib/utils";
-
-type ScrollAreaProps = React.HTMLAttributes<HTMLDivElement>;
-
-export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(({ className, children, ...props }, ref) => (
-  <div ref={ref} className={cn("relative overflow-y-auto overflow-x-hidden", className)} {...props}>
-    {children}
-  </div>
-));
-ScrollArea.displayName = "ScrollArea";
+import { ScrollArea as Viewport, type ScrollAreaProps } from "@mantine/core";
+export function ScrollArea(props: ScrollAreaProps) {
+  return <Viewport type="auto" scrollbars="y" scrollbarSize={6} {...props} />;
+}

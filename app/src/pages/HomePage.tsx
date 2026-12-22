@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/layout/PageHeader";
 import { useEffect, useMemo, useState } from "react";
 import { CalendarCard } from "@/components/dashboard/CalendarCard";
 import { QuickLinks } from "@/components/dashboard/QuickLinks";
@@ -7,7 +8,8 @@ import { DailyTravelCard } from "@/components/dashboard/DailyTravelCard";
 import { clockText, isoWeek, weekdayLabel, ymd } from "@/lib/datetime";
 import { useWeather } from "@/store/weather";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Group, Modal } from "@mantine/core";
+import { LayoutGrid, SunMedium } from "lucide-react";
 
 function greeting(hour: number): string {
   if (hour < 5) return "夜深了";
@@ -40,23 +42,24 @@ export default function HomePage() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b px-4">
-        <div>
-          <h1 className="text-base font-semibold">天气</h1>
+      <PageHeader>
+        <Group gap="sm" wrap="nowrap">
+          <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-primary/12 text-primary lg:flex"><SunMedium size={20} strokeWidth={1.8} /></span>
+          <div><h1 className="text-base font-semibold">今日概览</h1>
           <p className="text-[0.6875rem] text-muted-foreground">
             {`${greeting(now.getHours())} · ${today} ${weekdayLabel(now)} · 第 ${isoWeek(now)} 周`}
           </p>
-        </div>
-        <div className="flex items-center gap-4">
-          <Button size="sm" variant="ghost" className="text-xs" onClick={() => setLinksOpen(true)}>快捷入口</Button>
+        </div></Group>
+        <Group gap="md" wrap="nowrap">
+          <Button size="sm" variant="outline" className="text-xs" onClick={() => setLinksOpen(true)}><LayoutGrid size={14} />快捷入口</Button>
           <div className="text-right">
-          <p className="text-2xl font-semibold leading-none tabular-nums">{clockText(now)}</p>
+          <p className="text-lg font-semibold leading-none tracking-tight tabular-nums">{clockText(now)}</p>
           <p className="text-[0.6875rem] text-muted-foreground">本地时间</p>
           </div>
-        </div>
-      </header>
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-3 p-3">
-          <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto overscroll-contain">
+        </Group>
+      </PageHeader>
+      <div className="dashboard min-h-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto overscroll-contain">
             <div className="shrink-0"><WeatherCard compact selectedDate={selected} onSelectDate={setSelected} /></div>
             <div className="shrink-0"><CalendarCard compact selected={selected} onSelect={setSelected} forecast={report?.days ?? []} /></div>
             <TextPush compact
@@ -69,9 +72,10 @@ export default function HomePage() {
           </div>
           <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain"><DailyTravelCard compact date={today} /></div>
       </div>
-      <Dialog open={linksOpen} onOpenChange={setLinksOpen}>
-        <DialogContent><DialogHeader><DialogTitle>快捷入口</DialogTitle></DialogHeader><QuickLinks /></DialogContent>
-      </Dialog>
+      <Modal opened={linksOpen} onClose={() => setLinksOpen(false)} centered title="快捷入口"
+        radius="lg" size="lg" closeButtonProps={{ "aria-label": "关闭" }}>
+        <QuickLinks onNavigate={() => setLinksOpen(false)} />
+      </Modal>
     </div>
   );
 }

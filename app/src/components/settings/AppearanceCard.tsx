@@ -1,21 +1,17 @@
+import { PlainButton } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useState } from "react";
-import { Check } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { errText } from "@/lib/errors";
 import { tauri } from "@/lib/tauri";
 import {
   ACCENT_PRESETS,
-  FONT_PRESETS,
+  ZH_FONT_PRESETS,
+  LATIN_FONT_PRESETS,
+  composeFontStack,
   FONT_SCALES,
   THEME_MODES,
   accentSwatch,
@@ -41,11 +37,12 @@ export function AppearanceCard() {
   async function change(patch: Partial<Appearance>) {
     const next = setAppearance({ ...appearance, ...patch });
     try {
-      // 只传外观这四项：后端是局部更新，不会碰其他设置
+      // 只传外观这几项：后端是局部更新，不会碰其他设置
       await tauri.updateSettings({
         theme: next.theme,
         accent: next.accent,
-        font: next.font,
+        fontZh: next.fontZh,
+        fontEn: next.fontEn,
         fontScale: next.fontScale,
       });
       setError(null);
@@ -57,9 +54,12 @@ export function AppearanceCard() {
   const activeTheme = THEME_MODES.find((mode) => mode.key === appearance.theme) ?? THEME_MODES[0];
   const activeAccent =
     ACCENT_PRESETS.find((preset) => preset.key === appearance.accent) ?? ACCENT_PRESETS[0];
-  const activeFont = FONT_PRESETS.find((preset) => preset.key === appearance.font) ?? FONT_PRESETS[0];
+  const activeZh = ZH_FONT_PRESETS.find((preset) => preset.key === appearance.fontZh) ?? ZH_FONT_PRESETS[0];
+  const activeEn = LATIN_FONT_PRESETS.find((preset) => preset.key === appearance.fontEn) ?? LATIN_FONT_PRESETS[0];
+  const currentFontStack = composeFontStack(appearance.fontEn, appearance.fontZh);
   const activeScale =
     FONT_SCALES.find((scale) => scale.value === appearance.fontScale) ?? FONT_SCALES[1];
+  const themeIcons = { light: Sun, dark: Moon, system: Monitor };
 
   return (
     <Card>
@@ -71,18 +71,28 @@ export function AppearanceCard() {
         <div className="grid gap-5 md:grid-cols-2">
           <div className="space-y-2">
             <Label>主题模式</Label>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="主题模式">
-              {THEME_MODES.map((mode) => (
-                <Button
-                  key={mode.key}
-                  size="sm"
-                  variant={appearance.theme === mode.key ? "default" : "outline"}
-                  aria-pressed={appearance.theme === mode.key}
-                  onClick={() => void change({ theme: mode.key })}
-                >
-                  {mode.label}
-                </Button>
-              ))}
+            <div className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-border/70 bg-sunken p-1" role="group" aria-label="主题模式">
+              {THEME_MODES.map((mode) => {
+                const Icon = themeIcons[mode.key as keyof typeof themeIcons] ?? Monitor;
+                const selected = appearance.theme === mode.key;
+                return (
+                  <PlainButton
+                    key={mode.key}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => void change({ theme: mode.key })}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-150",
+                      selected
+                        ? "bg-raised text-primary shadow-sm ring-1 ring-border/70"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {mode.label}
+                  </PlainButton>
+                );
+              })}
             </div>
             <p className="text-xs text-muted-foreground">
               选「跟随系统」后，系统切到深色这里也会跟着变，不用再进来调。
@@ -95,7 +105,7 @@ export function AppearanceCard() {
               {ACCENT_PRESETS.map((preset) => {
                 const selected = appearance.accent === preset.key;
                 return (
-                  <button
+                  <PlainButton
                     key={preset.key}
                     type="button"
                     title={preset.label}
@@ -103,10 +113,10 @@ export function AppearanceCard() {
                     aria-pressed={selected}
                     onClick={() => void change({ accent: preset.key })}
                     className={cn(
-                      "flex h-7 w-7 items-center justify-center rounded-full border transition-opacity",
+                      "flex h-7 w-7 items-center justify-center rounded-full transition-transform duration-150 hover:scale-105",
                       selected
-                        ? "ring-2 ring-ring ring-offset-2 ring-offset-background"
-                        : "hover:opacity-75"
+                        ? "scale-105 ring-2 ring-primary ring-offset-2 ring-offset-card"
+                        : "opacity-85 hover:opacity-100"
                     )}
                     style={{
                       backgroundColor: accentSwatch(preset, resolved),
@@ -114,7 +124,7 @@ export function AppearanceCard() {
                     }}
                   >
                     {selected && <Check className="h-3.5 w-3.5" />}
-                  </button>
+                  </PlainButton>
                 );
               })}
               <span className="text-xs text-muted-foreground">{activeAccent.label}</span>
@@ -125,53 +135,71 @@ export function AppearanceCard() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="appearance-font">字体</Label>
-            <Select value={appearance.font} onValueChange={(value) => void change({ font: value })}>
-              <SelectTrigger id="appearance-font">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {FONT_PRESETS.map((preset) => (
-                  <SelectItem key={preset.key} value={preset.key}>
-                    {preset.label}（{preset.hint}）
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <div
-              className="rounded-md border bg-muted/40 px-3 py-2 text-sm"
-              style={{ fontFamily: activeFont.stack }}
-            >
-              股票 600519 +1.23%　知识库 · ABC abc 0123
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {activeFont.hint}；界面上这个字体也用在 Markdown 预览里，编辑区和股票数字仍是等宽，方便对齐。
-            </p>
+            <Label htmlFor="appearance-font-zh">中文字体</Label>
+            <FieldSelect value={appearance.fontZh} onValueChange={(value) => void change({ fontZh: value })} id="appearance-font-zh">
+              {ZH_FONT_PRESETS.map((preset) => (
+                <option key={preset.key} value={preset.key}>
+                  {preset.label}
+                </option>
+              ))}
+            </FieldSelect>
+            <p className="text-xs text-muted-foreground">{activeZh.hint}，负责汉字与中文标点。</p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="appearance-font-en">其它字体（字母与数字）</Label>
+            <FieldSelect value={appearance.fontEn} onValueChange={(value) => void change({ fontEn: value })} id="appearance-font-en">
+              {LATIN_FONT_PRESETS.map((preset) => (
+                <option key={preset.key} value={preset.key}>
+                  {preset.label}
+                </option>
+              ))}
+            </FieldSelect>
+            <p className="text-xs text-muted-foreground">{activeEn.hint}，负责英文、数字等字符。</p>
           </div>
 
           <div className="space-y-2">
             <Label>字号</Label>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="字号">
-              {FONT_SCALES.map((scale) => (
-                <Button
-                  key={scale.label}
-                  size="sm"
-                  variant={appearance.fontScale === scale.value ? "default" : "outline"}
-                  aria-pressed={appearance.fontScale === scale.value}
-                  onClick={() => void change({ fontScale: scale.value })}
-                >
-                  {scale.label}
-                </Button>
-              ))}
+            <div className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-border/70 bg-sunken p-1" role="group" aria-label="字号">
+              {FONT_SCALES.map((scale) => {
+                const selected = appearance.fontScale === scale.value;
+                return (
+                  <PlainButton
+                    key={scale.label}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => void change({ fontScale: scale.value })}
+                    className={cn(
+                      "rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-150",
+                      selected
+                        ? "bg-raised text-primary shadow-sm ring-1 ring-border/70"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {scale.label}
+                  </PlainButton>
+                );
+              })}
             </div>
             <p className="text-xs text-muted-foreground">
               这是字号偏好，会和「跟着窗口自动缩放」叠在一起算（基准 16px × 倍数 × 窗口比例）。
             </p>
           </div>
+
+          <div className="space-y-2">
+            <Label>字体预览</Label>
+            <div
+              className="flex h-9 items-center overflow-x-auto whitespace-nowrap rounded-lg border border-border/80 bg-sunken/60 px-3 text-sm"
+              style={{ fontFamily: currentFontStack }}
+            >
+              股票 600519 +1.23%　知识库 · ABC abc 0123
+            </div>
+            <p className="text-xs text-muted-foreground">点选立即生效，界面与 Markdown 正文同步换用。</p>
+          </div>
         </div>
 
         <p className="text-xs text-muted-foreground">
-          当前：{activeTheme.label} · {activeAccent.label} · {activeFont.label} · {activeScale.label}
+          当前：{activeTheme.label} · {activeAccent.label} · 中文 {activeZh.label} · 西文 {activeEn.label} · {activeScale.label}
         </p>
         {error && <p className="text-xs text-destructive">{error}</p>}
       </CardContent>

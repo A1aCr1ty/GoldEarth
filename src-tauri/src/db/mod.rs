@@ -800,6 +800,15 @@ pub fn apply_settings_patch(base: &AppSettings, patch: AppSettingsPatch) -> AppS
     }
     if let Some(v) = patch.font {
         next.font = v;
+        // 旧调用方只传 font 时同步两份新字体，避免 fontZh/fontEn 停在旧值
+        next.font_zh = String::new();
+        next.font_en = String::new();
+    }
+    if let Some(v) = patch.font_zh {
+        next.font_zh = v;
+    }
+    if let Some(v) = patch.font_en {
+        next.font_en = v;
     }
     if let Some(v) = patch.font_scale {
         next.font_scale = v;
@@ -896,6 +905,8 @@ mod tests {
             theme: Some("dark".into()),
             accent: Some("teal".into()),
             font: Some("serif".into()),
+            font_zh: Some("kai".into()),
+            font_en: Some("mono".into()),
             font_scale: Some(1.2),
             birth_date: Some("1990-05-06".into()),
             xueqiu_cookie: Some("xq_a_token=abc123".into()),
@@ -907,6 +918,24 @@ mod tests {
             explore_sources: Some(vec!["weibo".into(), "douyin".into()]),
             explore_auto_refresh: Some(false),
         }
+    }
+
+    #[test]
+    fn font_patch_updates_only_requested_side() {
+        let base = apply_settings_patch(&AppSettings::default(), full_patch());
+        let next = apply_settings_patch(&base, AppSettingsPatch {
+            font_zh: Some("fangsong".into()),
+            ..AppSettingsPatch::default()
+        });
+        assert_eq!(next.font_zh, "fangsong");
+        assert_eq!(next.font_en, "mono", "只改中文字体不应影响其它字体");
+
+        let legacy = apply_settings_patch(&next, AppSettingsPatch {
+            font: Some("mono".into()),
+            ..AppSettingsPatch::default()
+        });
+        assert_eq!(legacy.font_zh, "sans");
+        assert_eq!(legacy.font_en, "mono");
     }
 
     #[test]
@@ -924,6 +953,8 @@ mod tests {
         assert_eq!(next.theme, "dark");
         assert_eq!(next.accent, "teal");
         assert_eq!(next.font, "serif");
+        assert_eq!(next.font_zh, "kai");
+        assert_eq!(next.font_en, "mono");
         assert_eq!(next.font_scale, 1.2);
         assert_eq!(next.birth_date, "1990-05-06");
         assert_eq!(

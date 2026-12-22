@@ -1,3 +1,6 @@
+import { PageHeader } from "@/components/layout/PageHeader";
+import { FieldInput, PlainButton } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3, Bot, CalendarClock, CircleAlert, Database, ExternalLink,
@@ -140,7 +143,7 @@ export default function MacroFinancePage() {
     : null;
 
   return <div className="flex h-full min-w-0 flex-col overflow-hidden">
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-6 py-4">
+    <PageHeader>
       <div className="flex items-center gap-3">
         <span className="rounded-xl bg-primary/10 p-2.5 text-primary"><LineChart className="h-5 w-5" /></span>
         <div><h1 className="text-lg font-semibold">宏观金融分析</h1><p className="mt-1 text-xs text-muted-foreground">有猫译 · 宏观经济、资本市场与地缘政治视频研究</p></div>
@@ -150,7 +153,7 @@ export default function MacroFinancePage() {
         <Button size="sm" variant="outline" disabled={!!action || snapshot?.syncing} onClick={() => void sync(30)}><History className="h-3.5 w-3.5" />{action === "history" ? "回填中…" : "回填全部视频"}</Button>
         <Button size="sm" disabled={!!action || snapshot?.syncing} onClick={() => void sync(1)}><RefreshCw className={cn("h-3.5 w-3.5", (action === "sync" || snapshot?.syncing) && "animate-spin")} />{action === "sync" ? "同步中…" : "立即同步"}</Button>
       </div>
-    </header>
+    </PageHeader>
 
     <div className="flex-1 space-y-5 overflow-y-auto p-5 lg:p-6">
       <section className="overflow-hidden rounded-2xl border bg-gradient-to-br from-primary/10 via-background to-background">
@@ -176,12 +179,12 @@ export default function MacroFinancePage() {
       {settingsOpen && <section className="space-y-5 rounded-xl border bg-card p-5">
         <div><h2 className="text-sm font-semibold">同步与总结设置</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">定时任务随桌面应用运行，退出应用后不会继续请求网络或调用 Agent。</p></div>
         <div className="grid gap-4 lg:grid-cols-4">
-          <label className="flex items-start gap-3 rounded-lg border p-3"><input type="checkbox" className="mt-1 accent-primary" checked={snapshot?.settings.autoSync ?? true} onChange={e => void configure({ autoSync: e.target.checked })} /><span><span className="block text-xs font-medium">定时检查新视频</span><span className="mt-1 block text-[11px] leading-5 text-muted-foreground">每次读取最近 30 条投稿并合并去重</span></span></label>
-          <label className="space-y-2 text-xs font-medium">同步频率<select aria-label="同步频率" className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={snapshot?.settings.intervalHours ?? 6} onChange={e => void configure({ intervalHours: Number(e.target.value) })}>{[1, 3, 6, 12, 24].map(hours => <option key={hours} value={hours}>每 {hours} 小时</option>)}</select></label>
-          <label className="space-y-2 text-xs font-medium">总结 Agent<select aria-label="总结 Agent" className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={snapshot?.settings.agentId ?? ""} onChange={e => void configure({ agentId: e.target.value || null })}><option value="">第一个可用 Agent</option>{enabledAgents.map(agent => <option key={agent.id} value={agent.id}>{agent.name} · {agent.kind}</option>)}</select></label>
-          <label className="space-y-2 text-xs font-medium">并行总结数<select aria-label="并行总结数" className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={snapshot?.settings.summaryConcurrency ?? 3} onChange={e => void configure({ summaryConcurrency: Number(e.target.value) })}>{[1, 2, 3, 4].map(count => <option key={count} value={count}>{count} 个 Agent 进程</option>)}</select></label>
+          <label className="flex items-start gap-3 rounded-lg border p-3"><FieldInput type="checkbox" className="mt-1 accent-primary" checked={snapshot?.settings.autoSync ?? true} onChange={e => void configure({ autoSync: e.target.checked })} /><span><span className="block text-xs font-medium">定时检查新视频</span><span className="mt-1 block text-[11px] leading-5 text-muted-foreground">每次读取最近 30 条投稿并合并去重</span></span></label>
+          <label className="space-y-2 text-xs font-medium">同步频率<FieldSelect aria-label="同步频率" className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={snapshot?.settings.intervalHours ?? 6} onChange={e => void configure({ intervalHours: Number(e.target.value) })}>{[1, 3, 6, 12, 24].map(hours => <option key={hours} value={hours}>每 {hours} 小时</option>)}</FieldSelect></label>
+          <label className="space-y-2 text-xs font-medium">总结 Agent<FieldSelect aria-label="总结 Agent" className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={snapshot?.settings.agentId ?? ""} onChange={e => void configure({ agentId: e.target.value || null })}><option value="">第一个可用 Agent</option>{enabledAgents.map(agent => <option key={agent.id} value={agent.id}>{agent.name} · {agent.kind}</option>)}</FieldSelect></label>
+          <label className="space-y-2 text-xs font-medium">并行总结数<FieldSelect aria-label="并行总结数" className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={snapshot?.settings.summaryConcurrency ?? 3} onChange={e => void configure({ summaryConcurrency: Number(e.target.value) })}>{[1, 2, 3, 4].map(count => <option key={count} value={count}>{count} 个 Agent 进程</option>)}</FieldSelect></label>
         </div>
-        <label className="flex items-start gap-3 rounded-lg border p-3"><input type="checkbox" className="mt-1 accent-primary" checked={snapshot?.settings.autoSummarize ?? true} onChange={e => void configure({ autoSummarize: e.target.checked })} /><span><span className="block text-xs font-medium">同步后自动总结新视频</span><span className="mt-1 block text-[11px] leading-5 text-muted-foreground">按并行设置同时调用多个独立 Agent 进程；关闭后仍可在列表中手动生成</span></span></label>
+        <label className="flex items-start gap-3 rounded-lg border p-3"><FieldInput type="checkbox" className="mt-1 accent-primary" checked={snapshot?.settings.autoSummarize ?? true} onChange={e => void configure({ autoSummarize: e.target.checked })} /><span><span className="block text-xs font-medium">同步后自动总结新视频</span><span className="mt-1 block text-[11px] leading-5 text-muted-foreground">按并行设置同时调用多个独立 Agent 进程；关闭后仍可在列表中手动生成</span></span></label>
         {!enabledAgents.length && <p className="rounded-lg bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400">尚未配置可用 Agent。请先到「系统 / Agent」新建并登录 Codex 或 Kimi，视频仍可正常同步。</p>}
         <details className="rounded-lg border p-4">
           <summary className="cursor-pointer text-xs font-medium">Bilibili 登录凭据与内容权限</summary>
@@ -203,7 +206,7 @@ export default function MacroFinancePage() {
       <section className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative min-w-56 flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><Input aria-label="搜索宏观金融视频" placeholder="搜索标题、简介或 AI 总结…" value={query} onChange={e => setQuery(e.target.value)} className="pl-9" /></div>
-          <select aria-label="总结状态" className="h-9 rounded-md border bg-background px-3 text-xs" value={status} onChange={e => setStatus(e.target.value)}><option value="all">全部状态</option><option value="ready">已有总结</option><option value="pending">等待总结</option><option value="running">总结中</option><option value="failed">总结失败</option></select>
+          <FieldSelect aria-label="总结状态" className="h-9 rounded-md border bg-background px-3 text-xs" value={status} onChange={e => setStatus(e.target.value)}><option value="all">全部状态</option><option value="ready">已有总结</option><option value="pending">等待总结</option><option value="running">总结中</option><option value="failed">总结失败</option></FieldSelect>
           <Button size="sm" variant="outline" disabled={!!action || snapshot?.summarizing || !videos.length} onClick={() => void summarize()}><Sparkles className="h-3.5 w-3.5" />{snapshot?.summarizing ? `最多 ${snapshot.settings.summaryConcurrency} 路并行` : "生成待处理总结"}</Button>
         </div>
         <div className="flex items-center justify-between text-xs text-muted-foreground"><span>{filtered.length} / {videos.length} 条视频</span><span>{failed ? `${failed} 条失败，可重新加入队列` : "总结按发布时间由新到旧排列"}</span></div>
@@ -214,13 +217,13 @@ export default function MacroFinancePage() {
 
         <div className="grid grid-cols-1 gap-4 2xl:grid-cols-2">
           {filtered.map(video => <article key={video.bvid} className="group flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card transition-colors hover:border-primary/40 sm:flex-row">
-            <button className="relative block shrink-0 overflow-hidden bg-muted sm:w-48 lg:w-52" onClick={() => setSelectedId(video.bvid)} aria-label={`查看 ${video.title} 的总结`}>
+            <PlainButton className="relative block shrink-0 overflow-hidden bg-muted sm:w-48 lg:w-52" onClick={() => setSelectedId(video.bvid)} aria-label={`查看 ${video.title} 的总结`}>
               {video.cover ? <img src={video.cover} alt="" loading="lazy" referrerPolicy="no-referrer" className="aspect-video h-full w-full object-cover transition-transform group-hover:scale-[1.02]" /> : <div className="flex aspect-video items-center justify-center"><FileText className="h-8 w-8 text-muted-foreground/40" /></div>}
               {video.duration && <span className="absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10px] text-white">{video.duration}</span>}
-            </button>
+            </PlainButton>
             <div className="flex min-w-0 flex-1 flex-col p-4">
               <div className="flex flex-wrap items-center gap-2"><StatusBadge video={video} /><span className="text-[11px] text-muted-foreground">{shortDate(video.publishedAt)}</span><span className="ml-auto text-[11px] text-muted-foreground">{views(video.views)} 播放</span></div>
-              <button onClick={() => setSelectedId(video.bvid)} className="mt-3 text-left text-sm font-semibold leading-6 hover:text-primary">{video.title}</button>
+              <PlainButton onClick={() => setSelectedId(video.bvid)} className="mt-3 text-left text-sm font-semibold leading-6 hover:text-primary">{video.title}</PlainButton>
               <p className="mt-2 line-clamp-3 text-xs leading-5 text-muted-foreground">{video.summaryStatus === "ready" ? macroExcerpt(video.summary) : video.summaryError || video.description || "等待获取视频内容并生成 AI 总结。"}</p>
               <div className="mt-auto flex items-center gap-2 pt-4">
                 <Button size="sm" variant="ghost" onClick={() => setSelectedId(video.bvid)}><FileText className="h-3.5 w-3.5" />{video.summaryStatus === "ready" ? "阅读总结" : "查看详情"}</Button>

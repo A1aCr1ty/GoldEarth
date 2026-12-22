@@ -1,3 +1,4 @@
+import { FieldSelect } from "@/components/ui/select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Loader2, MessageSquarePlus, Send, Square } from "lucide-react";
@@ -5,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { useAgents } from "@/store/agents";
 import { tauri } from "@/lib/tauri";
@@ -180,12 +180,9 @@ export function NoteAgentChat({ note, content, onFinished, request }: Props) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-14 items-center gap-2 border-b px-3">
-        <Select value={agentId} onValueChange={handleAgentChange}>
-          <SelectTrigger className="h-8 flex-1"><SelectValue placeholder="选择 agent" /></SelectTrigger>
-          <SelectContent>
-            {enabledAgents.map((a) => (<SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>))}
-          </SelectContent>
-        </Select>
+        <FieldSelect value={agentId} onValueChange={handleAgentChange} className="h-8 flex-1" placeholder="选择 agent" >
+            {enabledAgents.map((a) => (<option key={a.id} value={a.id}>{a.name}</option>))}
+          </FieldSelect>
         <Button size="icon" variant="ghost" aria-label="开新会话" title="开新会话" onClick={handleNewSession}>
           <MessageSquarePlus className="h-4 w-4" />
         </Button>

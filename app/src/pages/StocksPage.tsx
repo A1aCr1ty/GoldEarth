@@ -1,3 +1,5 @@
+import { PageHeader } from "@/components/layout/PageHeader";
+import { PlainButton } from "@/components/ui/fields";
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -71,18 +73,39 @@ export default function StocksPage() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b px-4">
+      <PageHeader>
         <div className="min-w-0">
           <h1 className="text-base font-semibold">股票看板</h1>
           <p className="text-[0.6875rem] text-muted-foreground">实时行情 · K线 · 财报 · 基本面与模型分析</p>
         </div>
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto">
-          <Button size="sm" variant={view === "market" ? "secondary" : "ghost"} onClick={() => setView("market")}>行情看板</Button>
-          <Button size="sm" variant={view === "trainer" ? "secondary" : "ghost"} onClick={() => setView("trainer")}>交易训练</Button>
-          <Button size="sm" variant={view === "fundamental" ? "secondary" : "ghost"} onClick={() => setView("fundamental")}>财报分析</Button>
-          <Button size="sm" variant={view === "indexSwing" ? "secondary" : "ghost"} onClick={() => setView("indexSwing")}>指数波段</Button>
-          <Button size="sm" variant={view === "strategy" ? "secondary" : "ghost"} onClick={() => setView("strategy")}>策略验证</Button>
-          <Button size="sm" variant={view === "value" ? "secondary" : "ghost"} onClick={() => setView("value")}>长期研究</Button>
+        <div className="flex min-w-0 max-w-full items-center gap-2 overflow-x-auto">
+          <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-border/70 bg-sunken p-1">
+            {([
+              ["market", "行情看板"],
+              ["trainer", "交易训练"],
+              ["fundamental", "财报分析"],
+              ["indexSwing", "指数波段"],
+              ["strategy", "策略验证"],
+              ["value", "长期研究"],
+            ] as const).map(([key, label]) => {
+              const active = view === key;
+              return (
+                <PlainButton
+                  key={key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setView(key)}
+                  className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition-all duration-150 ${
+                    active
+                      ? "bg-raised text-primary shadow-sm ring-1 ring-border/70"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {label}
+                </PlainButton>
+              );
+            })}
+          </div>
           {view !== "trainer" && <>
             <IndexPicker
               selected={s.indexCodes}
@@ -91,12 +114,12 @@ export default function StocksPage() {
                 void useStocks.getState().refreshAll();
               }}
             />
-            <Button size="sm" variant="ghost" onClick={() => void s.refreshAll()}>
+            <Button size="sm" variant="ghost" className="shrink-0" onClick={() => void s.refreshAll()}>
               <RefreshCw className="h-3.5 w-3.5" /> 全部刷新
             </Button>
           </>}
         </div>
-      </header>
+      </PageHeader>
 
       {view === "value" && <ValueResearch />}
       {view === "indexSwing" && <IndexSwingPanel />}
@@ -149,51 +172,68 @@ export default function StocksPage() {
         {/* 中列：头部 + 图表 */}
         <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <StockHeader quote={s.detail} />
-          <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b px-3 py-1.5">
-            {PERIODS.map((p) => (
-              <Button
-                key={p.value}
-                size="sm"
-                variant={s.period === p.value ? "default" : "ghost"}
-                className="h-7 px-2.5 text-xs"
-                onClick={() => s.setPeriod(p.value)}
-              >
-                {p.label}
-              </Button>
-            ))}
-            <span className="mx-1 h-4 w-px shrink-0 bg-border" />
-            {SUBS.map((v) => (
-              <Button
-                key={v.value}
-                size="sm"
-                variant={s.sub === v.value ? "secondary" : "ghost"}
-                className="h-7 px-2.5 text-xs"
+          <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border/80 px-3 py-2">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-lg bg-sunken p-0.5">
+              {PERIODS.map((p) => {
+                const active = s.period === p.value;
+                return (
+                  <PlainButton
+                    key={p.value}
+                    type="button"
+                    aria-pressed={active}
+                    className={`rounded-md px-2.5 py-1 text-xs transition-colors ${
+                      active ? "bg-raised font-medium text-primary shadow-sm" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                    onClick={() => s.setPeriod(p.value)}
+                  >
+                    {p.label}
+                  </PlainButton>
+                );
+              })}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {SUBS.map((v) => {
+                const active = s.sub === v.value && s.period !== "minute";
+                return (
+                  <PlainButton
+                    key={v.value}
+                    type="button"
+                    aria-pressed={active}
+                    className={`rounded-md px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      active ? "bg-primary/12 font-medium text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                    }`}
+                    disabled={s.period === "minute"}
+                    onClick={() => s.setSub(v.value)}
+                  >
+                    {v.label}
+                  </PlainButton>
+                );
+              })}
+              <PlainButton
+                type="button"
+                aria-pressed={s.showBoll && s.period !== "minute"}
+                className={`rounded-md px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                  s.showBoll && s.period !== "minute" ? "bg-raised font-medium text-foreground shadow-sm" : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
                 disabled={s.period === "minute"}
-                onClick={() => s.setSub(v.value)}
+                onClick={s.toggleBoll}
               >
-                {v.label}
-              </Button>
-            ))}
-            <Button
-              size="sm"
-              variant={s.showBoll ? "secondary" : "ghost"}
-              className="h-7 px-2.5 text-xs"
-              disabled={s.period === "minute"}
-              onClick={s.toggleBoll}
-            >
-              BOLL
-            </Button>
-            <Button
-              size="sm"
-              variant={showBbi ? "secondary" : "ghost"}
-              className="h-7 px-2.5 text-xs"
-              disabled={s.period === "minute"}
-              onClick={() => setShowBbi(!showBbi)}
-              title="BBI 多空指数：(MA3 + MA6 + MA12 + MA24) / 4"
-            >
-              BBI
-            </Button>
-            <span className="ml-auto shrink-0 pl-2 text-[0.625rem] text-muted-foreground">
+                BOLL
+              </PlainButton>
+              <PlainButton
+                type="button"
+                aria-pressed={showBbi && s.period !== "minute"}
+                className={`rounded-md px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                  showBbi && s.period !== "minute" ? "bg-raised font-medium text-foreground shadow-sm" : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+                disabled={s.period === "minute"}
+                onClick={() => setShowBbi(!showBbi)}
+                title="BBI 多空指数：(MA3 + MA6 + MA12 + MA24) / 4"
+              >
+                BBI
+              </PlainButton>
+            </div>
+            <span className="ml-auto shrink-0 pl-2 text-[0.625rem] text-muted-foreground tabular-nums">
               {s.chartLoading ? "加载中…" : `${s.klines.length || s.trend?.points.length || 0} 条数据`}
             </span>
           </div>
@@ -248,13 +288,13 @@ export default function StocksPage() {
 
 function TabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button
+    <PlainButton
       onClick={onClick}
-      className={`rounded px-2 py-1 text-[0.6875rem] transition-colors ${
-        active ? "bg-accent font-semibold text-accent-foreground" : "text-muted-foreground hover:text-foreground"
+      className={`rounded-md px-2.5 py-1 text-[0.6875rem] transition-all ${
+        active ? "bg-raised font-medium text-primary shadow-sm ring-1 ring-border/60" : "text-muted-foreground hover:text-foreground"
       }`}
     >
       {children}
-    </button>
+    </PlainButton>
   );
 }

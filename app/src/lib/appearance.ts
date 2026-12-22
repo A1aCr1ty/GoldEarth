@@ -22,12 +22,15 @@ export type ResolvedTheme = "light" | "dark";
 export interface Appearance {
   theme: ThemeMode;
   accent: string;
-  font: string;
+  /** 中文字体 key */
+  fontZh: string;
+  /** 其它（拉丁字母与数字）字体 key */
+  fontEn: string;
   fontScale: number;
 }
 
-/** 从 settings.json / localStorage 读回来的原始值：字段可能缺失、可能是脏值 */
-export type AppearanceInput = Partial<Record<keyof Appearance, unknown>>;
+/** 从 settings.json / localStorage 读回来的原始值：字段可能缺失、可能是脏值；font 为旧版字段 */
+export type AppearanceInput = Partial<Record<keyof Appearance, unknown>> & { font?: unknown };
 
 interface AccentPalette {
   primary: string;
@@ -48,8 +51,8 @@ export const ACCENT_PRESETS: AccentPreset[] = [
     key: "default",
     label: "默认",
     // 和 index.css 的默认值一模一样，选它等于回到原样
-    light: { primary: "222.2 47.4% 11.2%", onPrimary: "210 40% 98%" },
-    dark: { primary: "210 40% 98%", onPrimary: "222.2 47.4% 11.2%" },
+    light: { primary: "173 82% 25%", onPrimary: "210 40% 98%" },
+    dark: { primary: "166 64% 62%", onPrimary: "175 60% 9%" },
   },
   {
     key: "blue",
@@ -94,44 +97,184 @@ export interface FontPreset {
   label: string;
   /** 设置页里的一句话说明 */
   hint: string;
-  /** 直接写进 --app-font 的字体栈 */
+  /** 字体栈片段（只放具体字体名，通用兜底族由 composeFontStack 拼在最后） */
   stack: string;
 }
 
-export const FONT_PRESETS: FontPreset[] = [
+/** 中文字体预设：和后端 ZH_FONTS 白名单一致 */
+export const ZH_FONT_PRESETS: FontPreset[] = [
+  {
+    key: "thepeak",
+    label: "随峰体 Plus",
+    hint: "手写风格中文（The Peak Font Plus，内置）",
+    stack: '"ThePeakFontPlus", "The Peak Font Plus", "Kaiti SC", KaiTi',
+  },
+  {
+    key: "yshi",
+    label: "YShi 手写",
+    hint: "自然随性的手写体（YShi-Written，内置）",
+    stack: '"YShi-Written"',
+  },
+  {
+    key: "jason2",
+    label: "清松手写体 2",
+    hint: "JasonHandwriting2，工整清秀的手写风（内置）",
+    stack: '"JasonHandwriting2"',
+  },
+  {
+    key: "muyao",
+    label: "沐瑶随心手写体",
+    hint: "圆润温柔的随心手写感（MuyaoPleased，内置）",
+    stack: '"MuyaoPleased"',
+  },
+  {
+    key: "cef",
+    label: "快去写作业",
+    hint: "CEF Fonts CJK，工整学生手写风（内置）",
+    stack: '"CEF-Fonts-CJK"',
+  },
+  {
+    key: "cefmono",
+    label: "快去写代码（等宽）",
+    hint: "CEF Fonts CJK Mono，手写感等宽字体（内置）",
+    stack: '"CEF-Fonts-CJK-Mono"',
+  },
+  {
+    key: "yshisc",
+    label: "YShi 手写（简中）",
+    hint: "YShi-Written SC 简体优化版（内置）",
+    stack: '"YShi-Written SC"',
+  },
   {
     key: "system",
     label: "系统默认",
-    hint: "跟着操作系统走",
-    stack:
-      'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif',
+    hint: "Windows 微软雅黑，macOS 苹方",
+    stack: '"Microsoft YaHei", "PingFang SC", "Source Han Sans SC", "Noto Sans SC"',
   },
   {
     key: "sans",
     label: "黑体",
-    hint: "微软雅黑 / 苹方，屏幕阅读最稳",
-    stack: '"Microsoft YaHei", "PingFang SC", "Source Han Sans SC", "Noto Sans SC", system-ui, sans-serif',
+    hint: "微软雅黑 / 苹方，界面阅读最稳",
+    stack: '"Microsoft YaHei", "PingFang SC", "Source Han Sans SC", "Noto Sans SC"',
+  },
+  {
+    key: "dengxian",
+    label: "等线",
+    hint: "更轻更秀气的现代黑体",
+    stack: 'DengXian, "等线", "Microsoft YaHei", "PingFang SC"',
   },
   {
     key: "serif",
     label: "宋体",
     hint: "衬线，适合成篇的文字",
-    stack:
-      'Georgia, "Times New Roman", "Source Han Serif SC", "Noto Serif SC", "Songti SC", SimSun, serif',
+    stack: '"Source Han Serif SC", "Noto Serif SC", "Songti SC", SimSun',
   },
   {
     key: "kai",
     label: "楷体",
     hint: "手写感，看笔记更柔和",
-    stack: '"Kaiti SC", KaiTi, STKaiti, "Noto Serif SC", serif',
+    stack: '"Kaiti SC", KaiTi, STKaiti, "Noto Serif SC"',
+  },
+  {
+    key: "fangsong",
+    label: "仿宋",
+    hint: "清瘦工整，公文与书卷气",
+    stack: '"FangSong", "仿宋", STFangsong, "FangSong_GB2312", SimSun',
+  },
+];
+
+/** 其它字符（拉丁字母、数字等）字体预设：只含西文字体，汉字自动落到后面的中文字体栈 */
+export const LATIN_FONT_PRESETS: FontPreset[] = [
+  {
+    key: "excalifont",
+    label: "Excalifont",
+    hint: "手绘风西文字体（Excalidraw 同款，内置）",
+    stack: '"Excalifont", "Comic Sans MS"',
+  },
+  {
+    key: "system",
+    label: "系统默认",
+    hint: "Segoe UI / Arial，和界面默认一致",
+    stack: '"Segoe UI", -apple-system, Roboto, "Helvetica Neue", Arial',
+  },
+  {
+    key: "sans",
+    label: "清爽无衬线",
+    hint: "Segoe UI / Helvetica / Arial",
+    stack: '"Segoe UI", "Helvetica Neue", Arial',
+  },
+  {
+    key: "serif",
+    label: "衬线西文",
+    hint: "Georgia / Times New Roman，书卷气",
+    stack: 'Georgia, "Times New Roman"',
   },
   {
     key: "mono",
-    label: "等宽",
-    hint: "代码、数字对齐",
-    stack: 'ui-monospace, "Cascadia Mono", Consolas, "JetBrains Mono", "Courier New", monospace',
+    label: "等宽字体",
+    hint: "代码与数字等宽对齐（Consolas 等）",
+    stack: '"Cascadia Mono", Consolas, "JetBrains Mono", "Courier New"',
+  },
+  {
+    key: "yshi",
+    label: "YShi 手写西文",
+    hint: "YShi-Written 自带的西文字形（内置）",
+    stack: '"YShi-Written"',
+  },
+  {
+    key: "jason2",
+    label: "清松手写体西文",
+    hint: "JasonHandwriting2 自带的西文字形（内置）",
+    stack: '"JasonHandwriting2"',
+  },
+  {
+    key: "muyao",
+    label: "沐瑶随心西文",
+    hint: "沐瑶随心手写体自带的西文字形（内置）",
+    stack: '"MuyaoPleased"',
+  },
+  {
+    key: "cef",
+    label: "快去写作业西文",
+    hint: "CEF Fonts CJK 自带的西文字形（内置）",
+    stack: '"CEF-Fonts-CJK"',
+  },
+  {
+    key: "cefmono",
+    label: "快去写代码西文（等宽）",
+    hint: "CEF Fonts CJK Mono 等宽西文字形（内置）",
+    stack: '"CEF-Fonts-CJK-Mono"',
+  },
+  {
+    key: "yshisc",
+    label: "YShi 简中西文",
+    hint: "YShi-Written SC 自带的西文字形（内置）",
+    stack: '"YShi-Written SC"',
   },
 ];
+
+/**
+ * 按字形回退顺序拼字体栈：西文字体在前负责字母与数字，中文字体在后接管汉字。
+ * 通用兜底族（sans-serif / serif）只能放在整个列表末尾，否则会在西文栈里截住汉字回退。
+ */
+export function composeFontStack(fontEn: string, fontZh: string): string {
+  const latin = LATIN_FONT_PRESETS.find((item) => item.key === fontEn)
+    ?? LATIN_FONT_PRESETS.find((item) => item.key === "system")!;
+  const zh = ZH_FONT_PRESETS.find((item) => item.key === fontZh)
+    ?? ZH_FONT_PRESETS.find((item) => item.key === "system")!;
+  return `${latin.stack}, ${zh.stack}, ${latin.key === "serif" ? "serif" : "sans-serif"}`;
+}
+
+/** 旧版单一 font key 对应的（中文字体, 其它字体）默认组合 */
+export function legacyFontSplit(font: unknown): { fontZh: string; fontEn: string } {
+  switch (font) {
+    case "kai": return { fontZh: "kai", fontEn: "system" };
+    case "serif": return { fontZh: "serif", fontEn: "serif" };
+    case "sans": return { fontZh: "sans", fontEn: "sans" };
+    case "mono": return { fontZh: "sans", fontEn: "mono" };
+    default: return { fontZh: "system", fontEn: "system" };
+  }
+}
 
 export const THEME_MODES: { key: ThemeMode; label: string }[] = [
   { key: "light", label: "浅色" },
@@ -150,13 +293,15 @@ export const FONT_SCALES = [
 export const DEFAULT_APPEARANCE: Appearance = {
   theme: "system",
   accent: "default",
-  font: "system",
+  fontZh: "thepeak",
+  fontEn: "excalifont",
   fontScale: 1,
 };
 
 const themeKeys = THEME_MODES.map((mode) => mode.key);
 const accentKeys = ACCENT_PRESETS.map((preset) => preset.key);
-const fontKeys = FONT_PRESETS.map((preset) => preset.key);
+const zhFontKeys = ZH_FONT_PRESETS.map((preset) => preset.key);
+const latinFontKeys = LATIN_FONT_PRESETS.map((preset) => preset.key);
 
 /** 白名单校验：不在名单里的值退回默认，避免脏值被写进 CSS 变量 */
 function pickKey(allowed: string[], value: unknown, fallback: string): string {
@@ -174,10 +319,12 @@ export function normalizeFontScale(value: unknown): number {
 
 export function normalizeAppearance(input?: AppearanceInput | null): Appearance {
   const raw = input ?? {};
+  const legacy = raw.font !== undefined ? legacyFontSplit(raw.font) : DEFAULT_APPEARANCE;
   return {
     theme: pickKey(themeKeys, raw.theme, DEFAULT_APPEARANCE.theme) as ThemeMode,
     accent: pickKey(accentKeys, raw.accent, DEFAULT_APPEARANCE.accent),
-    font: pickKey(fontKeys, raw.font, DEFAULT_APPEARANCE.font),
+    fontZh: pickKey(zhFontKeys, raw.fontZh, legacy.fontZh),
+    fontEn: pickKey(latinFontKeys, raw.fontEn, legacy.fontEn),
     fontScale: normalizeFontScale(raw.fontScale),
   };
 }
@@ -195,13 +342,12 @@ export function appearanceVars(
   const preset =
     ACCENT_PRESETS.find((item) => item.key === appearance.accent) ?? ACCENT_PRESETS[0];
   const palette = resolved === "dark" ? preset.dark : preset.light;
-  const font = FONT_PRESETS.find((item) => item.key === appearance.font) ?? FONT_PRESETS[0];
   return {
     "--primary": palette.primary,
     "--primary-foreground": palette.onPrimary,
     // 焦点描边跟着主题色走，不然换了色只有按钮变、光标还是蓝的
     "--ring": palette.primary,
-    "--app-font": font.stack,
+    "--app-font": composeFontStack(appearance.fontEn, appearance.fontZh),
   };
 }
 

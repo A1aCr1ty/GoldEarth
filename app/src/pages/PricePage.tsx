@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/layout/PageHeader";
 import { useEffect, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -39,7 +40,7 @@ export default function PricePage() {
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* 头部 min-h + 换行：窄窗口时按钮换到第二行，而不是被裁掉半个 */}
-      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-4 py-2">
+      <PageHeader>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-base font-semibold">价格追踪</h1>
           <p className="text-[0.6875rem] text-muted-foreground">
@@ -65,7 +66,7 @@ export default function PricePage() {
             全部查一遍
           </Button>
         </div>
-      </header>
+      </PageHeader>
 
       {/* 加物品。关键词留空就直接拿名字去搜 */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-1.5">

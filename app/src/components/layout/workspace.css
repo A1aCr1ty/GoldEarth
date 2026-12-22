@@ -1,0 +1,125 @@
+.workspace-content {
+  container: workspace / inline-size;
+  --gutter: clamp(0.875rem, 2vw, 1.625rem);
+}
+.page-header {
+  padding-inline: var(--gutter);
+  min-height: 4rem;
+}
+.page-header h1 { letter-spacing: -.01em; }
+.page-header > * { max-width: 100%; }
+@container workspace (max-width: 42rem) {
+  .page-header { gap: .5rem; padding-block: .625rem; }
+  .page-header > :last-child { overflow-x: auto; }
+}
+.workspace-nav > div:first-child { min-height: 4rem; }
+.workspace-nav nav { padding-block: .625rem; }
+.workspace-nav .menu-entry {
+  border-radius: .625rem;
+  font-size: .8125rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: hsl(var(--foreground) / .82);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.workspace-nav .menu-entry:hover {
+  color: hsl(var(--foreground));
+  background-color: hsl(var(--muted) / .85);
+}
+.workspace-nav .menu-entry[aria-current="page"] {
+  background-color: hsl(var(--primary) / .11);
+  color: hsl(var(--primary));
+  font-weight: 600;
+}
+.workspace-nav .menu-entry[aria-current="page"] svg {
+  color: hsl(var(--primary));
+}
+.workspace-nav .menu-entry-highlighted {
+  background-color: hsl(var(--muted));
+  color: hsl(var(--foreground));
+}
+.workspace-nav .menu-group-toggle {
+  color: hsl(var(--muted-foreground));
+}
+.workspace-nav .menu-group-toggle:hover {
+  background-color: hsl(var(--muted) / .6);
+  color: hsl(var(--foreground));
+}
+.workspace-nav :where(nav, button, a):focus-visible {
+  outline: 2px solid hsl(var(--primary) / .55);
+  outline-offset: -1px;
+}
+.workspace :where(main) :focus-visible {
+  outline: 2px solid hsl(var(--primary) / .6);
+  outline-offset: 2px;
+}
+.workspace, .workspace * {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--muted-foreground) / .25) transparent;
+}
+.dashboard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: var(--gutter);
+  gap: var(--gutter);
+}
+[data-travel] { container: travel / inline-size; }
+@container travel (width < 28rem) {
+  .travel-days { grid-template-columns: minmax(0, 1fr); }
+}
+@container workspace (max-width: 48rem) {
+  .dashboard {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .dashboard > div { flex: none; overflow: visible; }
+  .dashboard > div:last-child { height: max(32rem, 80vh); overflow-y: auto; }
+}
+
+.travel-cover {
+  margin: .875rem .875rem 0;
+  border-radius: 1rem;
+  background:
+    radial-gradient(ellipse 90% 75% at 100% 115%, hsl(var(--primary) / .13) 65%, transparent 66%),
+    radial-gradient(ellipse 75% 65% at 75% 125%, hsl(var(--primary) / .09) 65%, transparent 66%),
+    linear-gradient(125deg, hsl(var(--primary) / .14), hsl(var(--primary) / .05));
+}
+
+/* Portaled controls share the same visual rules as page controls. */
+:where(.control-input, .control-select) {
+  min-width: 0;
+}
+:is(.control-input, .control-select):focus-visible {
+  outline: none;
+  border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 3px hsl(var(--primary) / .14);
+}
+.control-select { cursor: pointer; }
+.control-select option { color: hsl(var(--foreground)); background: hsl(var(--card)); }
+
+/* Mantine 9 classNames bridge (static .mantine-* classes are not emitted). */
+:where(.app-data-table) {
+  font-variant-numeric: tabular-nums;
+  color: hsl(var(--foreground));
+}
+:where(.app-data-table) thead {
+  background: hsl(var(--muted) / .6);
+  color: hsl(var(--muted-foreground));
+}
+:where(.app-data-table) thead th {
+  font-weight: 500;
+  font-size: .75rem;
+  border-bottom: 1px solid hsl(var(--border) / .8);
+}
+:where(.app-data-table) tbody td {
+  border-bottom: 1px solid hsl(var(--border) / .6);
+}
+:where(.app-data-table) tbody tr:last-child td {
+  border-bottom: 0;
+}
+:where(.app-data-table) tbody tr:hover {
+  background-color: hsl(var(--primary) / .045);
+}
+.dark { color-scheme: dark; }

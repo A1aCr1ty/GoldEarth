@@ -1,3 +1,4 @@
+import { PlainButton } from "@/components/ui/fields";
 import { X } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { fixed, signed } from "@/lib/format";
@@ -62,7 +63,7 @@ export function WatchList({
                 current === w.code ? "border-l-primary bg-accent/70" : "border-l-transparent"
               }`}
             >
-              <button type="button" title={name} aria-pressed={current === w.code}
+              <PlainButton type="button" title={name} aria-pressed={current === w.code}
                 className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 rounded text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 onClick={() => onSelect(w.code)}>
                 <span className="min-w-0">
@@ -73,9 +74,9 @@ export function WatchList({
                   <span className="block whitespace-nowrap leading-5">{q ? fixed(q.price, 2) : "--"}</span>
                   <span className="block whitespace-nowrap text-[0.625rem] leading-4">{q ? signed(q.changePct) : "--"}</span>
                 </span>
-              </button>
+              </PlainButton>
               {/* 常驻显示：之前只在悬停行时才 opacity-100，等于让人猜这里能不能删 */}
-              <button
+              <PlainButton
                 type="button"
                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground/60 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 onClick={() => onRemove(w.code)}
@@ -83,7 +84,7 @@ export function WatchList({
                 title="移出自选"
               >
                 <X className="h-3.5 w-3.5" />
-              </button>
+              </PlainButton>
             </div>
           );
         })}
@@ -106,7 +107,7 @@ export function RankBoard({
       {items.map((r, i) => {
         const color = r.changePct > 0 ? "text-red-500" : r.changePct < 0 ? "text-emerald-500" : "text-muted-foreground";
         return (
-          <button
+          <PlainButton
             key={r.code}
             onClick={() => onSelect(r.code)}
             className="flex w-full min-w-0 items-center gap-2 border-b px-2.5 py-2 text-left text-xs transition-colors hover:bg-accent"
@@ -116,7 +117,7 @@ export function RankBoard({
               <span className="block font-mono text-[0.625rem] leading-4 text-muted-foreground">{r.code.replace(/^(sh|sz|bj)/, "")}</span></span>
             <span className={`shrink-0 text-right font-mono tabular-nums ${color}`}><span className="block leading-5">{fixed(r.price, 2)}</span>
               <span className="block text-[0.625rem] leading-4">{signed(r.changePct)}</span></span>
-          </button>
+          </PlainButton>
         );
       })}
     </div>

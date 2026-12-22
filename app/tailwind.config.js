@@ -43,6 +43,8 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        raised: "hsl(var(--surface-raised))",
+        sunken: "hsl(var(--surface-sunken))",
       },
       fontFamily: {
         // 推送用的衬线：中文优先宋体系，西文走 Georgia，混排时不会掉回默认字体

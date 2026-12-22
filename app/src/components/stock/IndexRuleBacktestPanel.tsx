@@ -1,3 +1,4 @@
+import { DataTable } from "@/components/ui/fields";
 import snapshot from "@/lib/indexRuleBacktest.json";
 
 type CommonResult = {
@@ -43,7 +44,7 @@ export function IndexRuleBacktestPanel() {
 
     <div className="space-y-2">
       <div><h3 className="text-sm font-semibold">网格历史结果</h3><p className="text-muted-foreground">等分是主规则；金字塔与留利润只作同区间对照，不自动选择收益最高者。</p></div>
-      <div className="overflow-x-auto"><table className="w-full min-w-[1250px] text-left"><thead className="border-y bg-muted/40 text-muted-foreground"><tr>{["ETF", "等分收益", "最大回撤", "100%持有", "金字塔 / 留利润", "交易 / 卖出", "最新步长", "当前仓位", "网格边界", "破位保护", "下一买 / 卖档"].map(label => <th className="px-3 py-2 font-medium" key={label}>{label}</th>)}</tr></thead><tbody>{items.map(item => {
+      <div className="overflow-x-auto"><DataTable className="w-full min-w-[1250px] text-left"><thead className="border-y bg-muted/40 text-muted-foreground"><tr>{["ETF", "等分收益", "最大回撤", "100%持有", "金字塔 / 留利润", "交易 / 卖出", "最新步长", "当前仓位", "网格边界", "破位保护", "下一买 / 卖档"].map(label => <th className="px-3 py-2 font-medium" key={label}>{label}</th>)}</tr></thead><tbody>{items.map(item => {
         const grid = item.grid;
         return <tr className="border-b" key={item.code}>
           <td className="px-3 py-2"><b>{item.name}</b><div className="text-muted-foreground">{item.code} · {grid.start} 起</div></td>
@@ -58,12 +59,12 @@ export function IndexRuleBacktestPanel() {
           <td className="px-3 py-2">{grid.latest.break_protection ? <span className="font-semibold text-amber-600">停止新增</span> : "未触发"}<div className="text-muted-foreground">累计 {grid.protection_days} 日</div></td>
           <td className="px-3 py-2">{number(grid.latest.next_buy_price, 3)} / {number(grid.latest.next_sell_price, 3)}</td>
         </tr>;
-      })}</tbody></table></div>
+      })}</tbody></DataTable></div>
     </div>
 
     <div className="space-y-2">
       <div><h3 className="text-sm font-semibold">超跌波段历史结果</h3><p className="text-muted-foreground">收益包含 60% 底仓、机动仓和现金；底仓使用价格分位代理，并非估值分位。</p></div>
-      <div className="overflow-x-auto"><table className="w-full min-w-[1250px] text-left"><thead className="border-y bg-muted/40 text-muted-foreground"><tr>{["ETF", "策略收益", "最大回撤", "100%持有", "机动回合", "止损 / 右侧追加", "底仓 / 机动仓", "BIAS20", "W&R14", "CMF20", "截至日期与规则状态"].map(label => <th className="px-3 py-2 font-medium" key={label}>{label}</th>)}</tr></thead><tbody>{items.map(item => {
+      <div className="overflow-x-auto"><DataTable className="w-full min-w-[1250px] text-left"><thead className="border-y bg-muted/40 text-muted-foreground"><tr>{["ETF", "策略收益", "最大回撤", "100%持有", "机动回合", "止损 / 右侧追加", "底仓 / 机动仓", "BIAS20", "W&R14", "CMF20", "截至日期与规则状态"].map(label => <th className="px-3 py-2 font-medium" key={label}>{label}</th>)}</tr></thead><tbody>{items.map(item => {
         const result = item.oversold;
         return <tr className="border-b" key={item.code}>
           <td className="px-3 py-2"><b>{item.name}</b><div className="text-muted-foreground">{item.code} · {result.start} 起</div></td>
@@ -78,7 +79,7 @@ export function IndexRuleBacktestPanel() {
           <td className="px-3 py-2">{number(result.latest.cmf20, 3)}</td>
           <td className="px-3 py-2">{result.latest.date}<div className="text-muted-foreground">{swingState(result)}</div></td>
         </tr>;
-      })}</tbody></table></div>
+      })}</tbody></DataTable></div>
     </div>
     <p className="text-[0.6875rem] leading-5 text-muted-foreground">{snapshot.execution} 负收益或高回撤结果只说明该固定规则在本区间表现，不构成继续加仓或实盘启用建议。</p>
   </section>;

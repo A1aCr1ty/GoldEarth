@@ -1,3 +1,6 @@
+import { PageHeader } from "@/components/layout/PageHeader";
+import { FieldInput } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Download, FileJson, FolderOpen, Loader2, Network, Play, Sparkles, Square, Upload } from "lucide-react";
@@ -136,7 +139,7 @@ export default function ArchifyPage() {
   }
 
   return <div className="flex h-full min-w-0 flex-col">
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
+    <PageHeader>
       <div><h1 className="flex items-center gap-2 text-lg font-semibold"><Network className="h-5 w-5" />Archify 图表工作台</h1>
         <p className="mt-1 text-xs text-muted-foreground">描述想法或粘贴 Mermaid，由 Agent 生成；也可以直接编辑 Archify JSON。</p></div>
       <div className="flex flex-wrap gap-2">
@@ -147,23 +150,23 @@ export default function ArchifyPage() {
         <Button variant="outline" size="sm" disabled={!source || busy} onClick={() => void exportFile("json")}><FileJson className="h-4 w-4" />导出 JSON</Button>
         <Button size="sm" disabled={!current || busy} onClick={() => void exportFile("html")}><Download className="h-4 w-4" />导出 HTML</Button>
       </div>
-    </header>
+    </PageHeader>
     <Dialog open={categoryExportOpen} onOpenChange={open => { if (!categoryExporting) setCategoryExportOpen(open); }}>
       <DialogContent>
         <DialogHeader><DialogTitle>导出到分类文件夹</DialogTitle><DialogDescription>保存到当前存储位置下的 vault 分类目录，文件按图表标题自动命名。</DialogDescription></DialogHeader>
         <label className="space-y-2 text-sm">目标分类
-          <select aria-label="导出目标分类" className={`${selectClass} mt-2 w-full`} value={exportCategoryId} disabled={categoryExporting || categoriesLoading} onChange={e => setExportCategoryId(e.target.value)}>
+          <FieldSelect aria-label="导出目标分类" className={`${selectClass} mt-2 w-full`} value={exportCategoryId} disabled={categoryExporting || categoriesLoading} onChange={e => setExportCategoryId(e.target.value)}>
             <option value="">{categoriesLoading ? "正在读取分类…" : "请选择分类"}</option>
             {categories.map(category => <option value={category.id} key={category.id}>{category.icon || "📁"} {category.name}</option>)}
             <option value="__unassigned__">未分类</option>
-          </select>
+          </FieldSelect>
         </label>
         <label className="space-y-2 text-sm">文件格式
-          <select aria-label="分类导出格式" className={`${selectClass} mt-2 w-full`} value={exportFormat} disabled={categoryExporting} onChange={e => setExportFormat(e.target.value as ArchifyExportFormat)}>
+          <FieldSelect aria-label="分类导出格式" className={`${selectClass} mt-2 w-full`} value={exportFormat} disabled={categoryExporting} onChange={e => setExportFormat(e.target.value as ArchifyExportFormat)}>
             <option value="both" disabled={!current}>HTML + JSON（查看器与源码）</option>
             <option value="html" disabled={!current}>HTML（交互查看器）</option>
             <option value="json">JSON（图表源码）</option>
-          </select>
+          </FieldSelect>
         </label>
         <p className="text-xs text-muted-foreground">{current ? "HTML 导出会再次校验当前图表。同名图表会保存为新文件。" : "当前可导出 JSON。导出 HTML 前请先点击「校验并预览」。"}</p>
         {(categoryExportError || categoriesError) && <p role="alert" className="break-words text-sm text-destructive">{categoryExportError || categoriesError}</p>}
@@ -180,15 +183,15 @@ export default function ArchifyPage() {
       <section className="flex w-full shrink-0 flex-col gap-3 lg:w-[340px] lg:overflow-auto">
         <div className="rounded-lg border bg-card p-3 space-y-3">
           <label className="flex items-center justify-between text-sm">图表类型
-            <select aria-label="图表类型" className={selectClass} value={type} disabled={busy} onChange={e => { patch({ type: e.target.value as DiagramType }); setResult(null); setError(""); }}>
+            <FieldSelect aria-label="图表类型" className={selectClass} value={type} disabled={busy} onChange={e => { patch({ type: e.target.value as DiagramType }); setResult(null); setError(""); }}>
               {Object.entries(diagramTypes).map(([id, label]) => <option value={id} key={id}>{label}</option>)}
-            </select>
+            </FieldSelect>
           </label>
           {template && <p className="text-xs text-muted-foreground">{template.runtime ? `渲染环境就绪 · Node.js ${template.runtime}` : "渲染需要 Node.js 18+。安装后重启应用，或设置 GOLDEARTH_NODE 为可执行文件路径。"}</p>}
           <label className="block text-sm" htmlFor="archify-agent">生成 Agent</label>
-          <select id="archify-agent" className={`${selectClass} w-full`} value={agentId} disabled={busy} onChange={e => patch({ agentId: e.target.value })}>
+          <FieldSelect id="archify-agent" className={`${selectClass} w-full`} value={agentId} disabled={busy} onChange={e => patch({ agentId: e.target.value })}>
             <option value="">选择 Agent</option>{enabled.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-          </select>
+          </FieldSelect>
           <p className="text-xs text-muted-foreground">请选择支持读取本地文件的 Agent，例如 Codex 或 Claude Code。</p>
           {!enabled.length && <p className="text-xs text-muted-foreground">请先在 <Link className="underline" to="/agents">Agent 页面</Link>配置并启用 Agent。JSON 编辑与渲染可独立使用。</p>}
           <Textarea aria-label="图表需求或 Mermaid" placeholder="例如：画出浏览器、API 服务、数据库与异步任务队列之间的关系。也可以粘贴 Mermaid。" className="min-h-[120px]" value={prompt} disabled={busy} onChange={e => patch({ prompt: e.target.value })} />
@@ -206,7 +209,7 @@ export default function ArchifyPage() {
               <Button variant="ghost" size="sm" disabled={busy || !template} onClick={() => { if (!source.trim() || window.confirm("载入示例将替换当前草稿，是否继续？")) { patch({ source: JSON.stringify(template!.example, null, 2) }); setResult(null); } }}>载入示例</Button>
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => fileInput.current?.click()}><Upload className="h-3 w-3" />导入</Button>
             </div></div>
-          <input ref={fileInput} type="file" accept=".json,application/json" className="hidden" onChange={async e => {
+          <FieldInput ref={fileInput} type="file" accept=".json,application/json" className="hidden" onChange={async e => {
             const file = e.target.files?.[0]; e.target.value = ""; if (!file) return;
             try {
               if (file.size > 1_000_000) throw Error("JSON 文件不能超过 1 MB");

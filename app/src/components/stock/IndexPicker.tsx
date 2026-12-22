@@ -1,3 +1,4 @@
+import { PlainButton } from "@/components/ui/fields";
 import { useEffect, useState } from "react";
 import { Check, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -52,7 +53,7 @@ export function IndexPicker({ selected, onSaved }: { selected: string[]; onSaved
         if (v) void ensureLoaded();
       }}
     >
-      <DialogTrigger asChild>
+      <DialogTrigger>
         <Button size="sm" variant="ghost">
           <Settings2 className="h-3.5 w-3.5" /> 指数设置
         </Button>
@@ -69,7 +70,7 @@ export function IndexPicker({ selected, onSaved }: { selected: string[]; onSaved
           {options.map((o) => {
             const on = picked.includes(o.code);
             return (
-              <button
+              <PlainButton
                 key={o.code}
                 onClick={() => toggle(o.code)}
                 className={`flex items-center gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition-colors ${
@@ -84,7 +85,7 @@ export function IndexPicker({ selected, onSaved }: { selected: string[]; onSaved
                   {on && <Check className="h-2.5 w-2.5" />}
                 </span>
                 <span className="truncate">{o.name}</span>
-              </button>
+              </PlainButton>
             );
           })}
         </div>

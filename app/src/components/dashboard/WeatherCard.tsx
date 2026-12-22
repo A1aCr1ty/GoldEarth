@@ -1,3 +1,4 @@
+import { PlainButton } from "@/components/ui/fields";
 import { useEffect, useState } from "react";
 import {
   Cloud,
@@ -141,14 +142,14 @@ export function WeatherCard({ selectedDate, onSelectDate, compact = false }: Wea
                   </p>
                   <div className="mt-1 flex items-center gap-2 text-[0.6875rem] text-muted-foreground">
                     <span>{dayLabel(selectedDay.date)}</span>
-                    <button
+                    <PlainButton
                       type="button"
                       className="inline-flex items-center gap-1 text-primary hover:underline"
                       onClick={() => onSelectDate(today)}
                     >
                       <RotateCcw className="h-3 w-3" />
                       回到今天
-                    </button>
+                    </PlainButton>
                   </div>
                 </div>
               ) : (
@@ -237,7 +238,7 @@ function ForecastCell({
   const date = parseYmd(day.date);
   const label = index === 0 ? "今天" : `周${WEEKDAY_NAMES[(date.getDay() + 6) % 7]}`;
   return (
-    <button
+    <PlainButton
       type="button"
       onClick={() => onSelect(day.date)}
       title={`${day.date} ${weatherText(day.code)} ${round(day.min)}°~${round(day.max)}°`}
@@ -257,7 +258,7 @@ function ForecastCell({
       {!compact && <span className="text-[0.625rem] text-muted-foreground">
         {day.precipitationProbability > 0 ? `${round(day.precipitationProbability)}%` : "—"}
       </span>}
-    </button>
+    </PlainButton>
   );
 }
 
@@ -303,14 +304,14 @@ function CityEditor({ onPick }: { onPick: (city: CityOption) => void }) {
       {options.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1">
           {options.map((city) => (
-            <button
+            <PlainButton
               key={`${city.latitude},${city.longitude}`}
               type="button"
               className="rounded-md border bg-background px-2 py-1 text-xs hover:bg-accent"
               onClick={() => onPick(city)}
             >
               {cityLabel(city)}
-            </button>
+            </PlainButton>
           ))}
         </div>
       )}

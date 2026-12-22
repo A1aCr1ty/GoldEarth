@@ -1,3 +1,4 @@
+import { PlainButton } from "@/components/ui/fields";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
@@ -17,7 +18,7 @@ const icons: Record<string,LucideIcon> = {
 type Session = { editor: Editor; from: number; to: number; query: string; index: number; child?: number };
 export function useSlash(insert: (item: SlashCommand, from: number, to: number) => void) {
   const [session, render] = useState<Session>();
-  const current = useRef<Session>();
+  const current = useRef<Session>(undefined);
   const panel = useRef<HTMLDivElement>(null);
   const sub = useRef<HTMLDivElement>(null);
 
@@ -120,7 +121,7 @@ export function useSlash(insert: (item: SlashCommand, from: number, to: number) 
     const iconOnly = !nested && !s.query && index < 12;
     const Icon = icons[item.label] || (item.before.startsWith("```") ? Workflow : FileText);
     const hint = item.label === "公式" ? "$$" : item.label === "链接到文档" ? "[[" : "";
-    return <button key={item.label} type="button" tabIndex={-1} role="option"
+    return <PlainButton key={item.label} type="button" tabIndex={-1} role="option"
       aria-label={item.label} title={iconOnly ? item.label : undefined}
       aria-selected={(nested ? s.child : s.index) === index} data-command={item.label}
       onClick={() => choose(item,index)}
@@ -130,7 +131,7 @@ export function useSlash(insert: (item: SlashCommand, from: number, to: number) 
           set({...s,index,child:item.children ? 0 : undefined});
       }}>
       <Icon/>{!iconOnly && <><span>{item.label}</span>{item.children ? <ChevronRight/> : hint && <kbd>{hint}</kbd>}</>}
-    </button>;
+    </PlainButton>;
   }
   const view = createPortal(<>
     <div className="arc-popup arc-slash" ref={panel} role="listbox" aria-label="插入命令" onMouseDown={e => e.preventDefault()}>

@@ -1,3 +1,4 @@
+import { FieldInput, PlainButton } from "@/components/ui/fields";
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -87,8 +88,8 @@ export default function FileSearchPage() {
       <div className="rounded-xl border bg-card p-4 space-y-3">
         <div className="relative"><Search className="absolute left-3 top-3 h-5 w-5 text-muted-foreground" /><Input ref={search} autoFocus aria-label="搜索文件名" className="h-11 pl-10 pr-16 text-base" placeholder="输入文件名，空格分隔关键词，例如：报告 ext:pdf;docx" value={query} onChange={e => { setQuery(e.target.value); setOffset(0); }} onKeyDown={e => { if (e.key === "Escape") { setQuery(""); setOffset(0); } }} /><span className="absolute right-3 top-3 text-xs text-muted-foreground">Ctrl F</span></div>
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          <div className="inline-flex rounded-md border p-0.5">{[["all", "全部"], ["file", "文件"], ["folder", "文件夹"]].map(([value, label]) => <button key={value} aria-pressed={kind === value} className={`rounded px-3 py-1 ${kind === value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`} onClick={() => { setKind(value); setOffset(0); }}>{label}</button>)}</div>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={fullPath} onChange={e => { setFullPath(e.target.checked); setOffset(0); }} />匹配完整路径</label>
+          <div className="inline-flex rounded-md border p-0.5">{[["all", "全部"], ["file", "文件"], ["folder", "文件夹"]].map(([value, label]) => <PlainButton key={value} aria-pressed={kind === value} className={`rounded px-3 py-1 ${kind === value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`} onClick={() => { setKind(value); setOffset(0); }}>{label}</PlainButton>)}</div>
+          <label className="flex items-center gap-2"><FieldInput type="checkbox" checked={fullPath} onChange={e => { setFullPath(e.target.checked); setOffset(0); }} />匹配完整路径</label>
           <Button size="sm" variant="outline" disabled={status?.building} onClick={() => { setOffset(0); void build(false); }}><RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${status?.building ? "animate-spin" : ""}`} />{status?.building ? "构建中" : "刷新索引"}</Button>
         </div>
       </div>

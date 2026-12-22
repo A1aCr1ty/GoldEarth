@@ -1,3 +1,5 @@
+import { FieldInput, PlainButton } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { tauri } from "@/lib/tauri";
@@ -47,15 +49,15 @@ function QuantForStock({ code }: { code: string }) {
     {result?.ready && <section className="space-y-2 rounded border p-3"><h4 className="font-semibold">星球五日战法 · 技术条件</h4><p>{result.close>result.ma5?'✓':'—'} 收盘站上MA5 · {result.threeVolume?'✓':'—'} 连续三日增量 · {result.giantVolume?'✓':'—'} 七日内1.45倍量</p><p>{result.fiveExit?'已触发MA5下方7.5%的减仓条件':result.fiveEntry?'入场技术条件满足，仍需价格、基本面及仓位审核':'入场条件尚未齐备'}</p><p className="text-muted-foreground">连续增量是对原文“逐日放大或保持活跃”的保守实现；巨量按前日成交量解释，原文均量口径仍有歧义。不能据此断言主力行为。</p></section>}
     <TradePlan quant={result} price={data?.quote.price??0} cost={Number(cost)} fresh={!!quoteUsable && age<=1} />
     <section className="space-y-3 rounded-lg border p-3"><h4 className="font-semibold">3221 分阶段止盈</h4><p className="text-muted-foreground">按你输入的实际持仓成本计算，独立于量价评分。尚未达到止盈区不代表可以买入。</p>
-      <label className="block space-y-1"><span>每股持仓成本（元，含费用）</span><input aria-label="每股持仓成本" type="number" min="0.0001" step="any" value={cost} onChange={e => setCost(e.target.value)} className="w-full rounded border bg-background px-2 py-1.5" placeholder="输入当前实际成本" /></label>
-      <label className="block space-y-1"><span>市场环境（自行判断）</span><select aria-label="止盈市场环境" value={mode} onChange={e => setMode(e.target.value as ProfitMode)} className="w-full rounded border bg-background px-2 py-1.5"><option value="normal">一般 / 震荡 / 弱势</option><option value="strong">强势牛市</option></select></label>
+      <label className="block space-y-1"><span>每股持仓成本（元，含费用）</span><FieldInput aria-label="每股持仓成本" type="number" min="0.0001" step="any" value={cost} onChange={e => setCost(e.target.value)} className="w-full rounded border bg-background px-2 py-1.5" placeholder="输入当前实际成本" /></label>
+      <label className="block space-y-1"><span>市场环境（自行判断）</span><FieldSelect aria-label="止盈市场环境" value={mode} onChange={e => setMode(e.target.value as ProfitMode)} className="w-full rounded border bg-background px-2 py-1.5"><option value="normal">一般 / 震荡 / 弱势</option><option value="strong">强势牛市</option></FieldSelect></label>
       {data && <p className="text-muted-foreground">报价 {n(data.quote.price)} 元 · {quoteDate || "时间未知"} {time.slice(8,10)}:{time.slice(10,12)}（未复权快照）</p>}
       {data && !quoteUsable && <p>报价时间过旧、未知或代码不匹配，暂停止盈计算。</p>}
       {cost && !(Number(cost) > 0 && Number.isFinite(Number(cost))) && <p>请输入大于零的有效持仓成本。</p>}
       {profit && <div className="space-y-2"><strong>相对成本收益 {n(profit.profit)}%</strong><p>{profit.advice}</p></div>}
       <p className="text-[11px] text-muted-foreground">视频未明确各次减仓比例按原始还是剩余仓位计算；这里只提示阶段，不计算下单股数。请结合已完成的减仓记录，避免重复减仓。除权、分红后请更新成本。</p>
     </section>
-    <details className="space-y-2" open><summary className="cursor-pointer font-medium">视频出处与核实范围</summary>{QUANT_SOURCES.map(s => <div key={s.url} className="space-y-1 py-1"><button className="text-left text-primary hover:underline" onClick={() => { void tauri.openReader(s.url,s.title).catch(e => setError(String(e))); }}>{s.title} ↗</button><p className="text-[11px] text-muted-foreground">{s.status}</p></div>)}<p className="text-[11px] text-muted-foreground">来源：杉门tepu大弟子（直播切片整理账号）。自动字幕可能有误；已排除不明确或主题不符的规则。</p></details>
+    <details className="space-y-2" open><summary className="cursor-pointer font-medium">视频出处与核实范围</summary>{QUANT_SOURCES.map(s => <div key={s.url} className="space-y-1 py-1"><PlainButton className="text-left text-primary hover:underline" onClick={() => { void tauri.openReader(s.url,s.title).catch(e => setError(String(e))); }}>{s.title} ↗</PlainButton><p className="text-[11px] text-muted-foreground">{s.status}</p></div>)}<p className="text-[11px] text-muted-foreground">来源：杉门tepu大弟子（直播切片整理账号）。自动字幕可能有误；已排除不明确或主题不符的规则。</p></details>
     <p className="border-t pt-3 text-[11px] text-muted-foreground">仅作研究与交易计划参考，不自动下单。本面板不纳入基本面、行业比较与交易成本回测；财报分析请查看「财报分析」页。执行前需核对实时价格、停牌、涨跌停和可卖数量。数据仅在进入此面板或点击刷新时更新。</p>
   </div>;
 }

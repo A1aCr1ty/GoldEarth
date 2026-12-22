@@ -1,3 +1,6 @@
+import { PageHeader } from "@/components/layout/PageHeader";
+import { PlainButton } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark, BookOpenText, CalendarDays, Check, CircleAlert, ExternalLink,
@@ -132,7 +135,7 @@ export default function ResearchReportsPage() {
   }
 
   return <div className="flex h-full min-w-0 flex-col overflow-hidden">
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-6 py-4">
+    <PageHeader>
       <div className="flex items-center gap-3">
         <span className="rounded-xl bg-primary/10 p-2.5 text-primary"><BookOpenText className="h-5 w-5" /></span>
         <div><h1 className="text-lg font-semibold">投资研报</h1><p className="mt-1 text-xs text-muted-foreground">国内券商研报 · 海外投行与资管机构公开研究</p></div>
@@ -141,7 +144,7 @@ export default function ResearchReportsPage() {
         <Button size="sm" variant={sourcesOpen ? "secondary" : "outline"} onClick={() => setSourcesOpen(!sourcesOpen)} aria-expanded={sourcesOpen}><Globe2 className="h-3.5 w-3.5" />来源状态</Button>
         <Button size="sm" disabled={loading} onClick={() => void refresh(true)}><RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />{loading ? "更新中…" : "更新研报"}</Button>
       </div>
-    </header>
+    </PageHeader>
 
     <div className="flex-1 space-y-5 overflow-y-auto p-5 lg:p-6">
       <section className="rounded-2xl border bg-gradient-to-br from-primary/10 via-background to-background p-5 lg:p-6">
@@ -161,7 +164,7 @@ export default function ResearchReportsPage() {
       </section>
 
       {(error || report?.warning) && <div role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs leading-5 text-destructive"><CircleAlert className="mt-0.5 h-4 w-4 shrink-0" /><span>{error || report?.warning}</span></div>}
-      {!!failed && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs text-amber-700 dark:text-amber-400"><span className="flex items-center gap-2"><WifiOff className="h-4 w-4" />{failed} 个来源暂不可用；有历史数据的来源仍展示上次成功结果。</span><button className="underline underline-offset-4" onClick={() => setSourcesOpen(true)}>查看原因</button></div>}
+      {!!failed && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs text-amber-700 dark:text-amber-400"><span className="flex items-center gap-2"><WifiOff className="h-4 w-4" />{failed} 个来源暂不可用；有历史数据的来源仍展示上次成功结果。</span><PlainButton className="underline underline-offset-4" onClick={() => setSourcesOpen(true)}>查看原因</PlainButton></div>}
 
       {sourcesOpen && <section className="rounded-xl border bg-card">
         <div className="flex items-center justify-between p-4"><div><h2 className="text-sm font-semibold">来源状态与缓存</h2><p className="mt-1 text-[11px] text-muted-foreground">成功来源缓存 6 小时；失败来源 15 分钟后重试。手动更新不等待缓存到期。</p></div></div>
@@ -180,13 +183,13 @@ export default function ResearchReportsPage() {
           {[["all", "全部研报"], ["domestic", "国内机构"], ["overseas", "海外机构"]].map(([id, label]) => <Button key={id} size="sm" variant={region === id ? "default" : "outline"} aria-pressed={region === id} onClick={() => setRegion(id)}>{label}</Button>)}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex rounded-lg bg-muted p-1">{[["all", "全部"], ["unread", "未读"], ["saved", "我的收藏"]].map(([id, label]) => <button key={id} aria-pressed={view === id} onClick={() => setView(id)} className={cn("rounded-md px-3 py-1.5 text-xs transition-colors", view === id ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground")}>{label}{id === "saved" && ` ${Object.keys(collection.saved).length}`}</button>)}</div>
+          <div className="flex rounded-lg bg-muted p-1">{[["all", "全部"], ["unread", "未读"], ["saved", "我的收藏"]].map(([id, label]) => <PlainButton key={id} aria-pressed={view === id} onClick={() => setView(id)} className={cn("rounded-md px-3 py-1.5 text-xs transition-colors", view === id ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground")}>{label}{id === "saved" && ` ${Object.keys(collection.saved).length}`}</PlainButton>)}</div>
           <div className="relative min-w-56 flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><Input aria-label="搜索投资研报" placeholder="搜索标题、机构、分析师、股票或行业…" value={query} onChange={event => setQuery(event.target.value)} className="pl-9" /></div>
-          <select aria-label="研报机构" className="h-9 max-w-52 rounded-md border bg-background px-2 text-xs" value={institution} onChange={event => setInstitution(event.target.value)}><option value="all">全部机构</option>{institutions.map(name => <option key={name} value={name}>{name}</option>)}</select>
-          <select aria-label="研报类型" className="h-9 rounded-md border bg-background px-2 text-xs" value={category} onChange={event => setCategory(event.target.value)}><option value="all">全部类型</option>{RESEARCH_CATEGORIES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
-          <select aria-label="研报发布时间" className="h-9 rounded-md border bg-background px-2 text-xs" value={days} onChange={event => setDays(Number(event.target.value))}><option value={1}>最近 24 小时</option><option value={7}>最近 7 天</option><option value={14}>最近 14 天</option><option value={30}>最近 30 天</option><option value={0}>不限时间</option></select>
+          <FieldSelect aria-label="研报机构" className="h-9 max-w-52 rounded-md border bg-background px-2 text-xs" value={institution} onChange={event => setInstitution(event.target.value)}><option value="all">全部机构</option>{institutions.map(name => <option key={name} value={name}>{name}</option>)}</FieldSelect>
+          <FieldSelect aria-label="研报类型" className="h-9 rounded-md border bg-background px-2 text-xs" value={category} onChange={event => setCategory(event.target.value)}><option value="all">全部类型</option>{RESEARCH_CATEGORIES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</FieldSelect>
+          <FieldSelect aria-label="研报发布时间" className="h-9 rounded-md border bg-background px-2 text-xs" value={days} onChange={event => setDays(Number(event.target.value))}><option value={1}>最近 24 小时</option><option value={7}>最近 7 天</option><option value={14}>最近 14 天</option><option value={30}>最近 30 天</option><option value={0}>不限时间</option></FieldSelect>
         </div>
-        <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>{visible.length} 条研究 · 按发布日期排序{days > 0 && " · 不包含日期未知条目"}</span>{(query || region !== "all" || category !== "all" || institution !== "all" || days !== 14) && <button className="text-primary hover:underline" onClick={clearFilters}>重置筛选</button>}</div>
+        <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>{visible.length} 条研究 · 按发布日期排序{days > 0 && " · 不包含日期未知条目"}</span>{(query || region !== "all" || category !== "all" || institution !== "all" || days !== 14) && <PlainButton className="text-primary hover:underline" onClick={clearFilters}>重置筛选</PlainButton>}</div>
 
         {loading && !report && <div role="status" className="rounded-xl border border-dashed p-14 text-center text-sm text-muted-foreground"><LoaderCircle className="mx-auto mb-3 h-7 w-7 animate-spin text-primary" />正在检索国内外机构研报，首次更新可能需要几十秒…</div>}
         {!visible.length && !(loading && !report) && <div className="rounded-xl border border-dashed p-12 text-center"><FileText className="mx-auto mb-3 h-9 w-9 text-muted-foreground/50" /><p className="text-sm font-medium">{view === "saved" ? "当前没有匹配的收藏" : "暂无匹配研报"}</p><p className="mx-auto mt-2 max-w-lg text-xs leading-6 text-muted-foreground">{view === "saved" ? "点击研报卡片上的收藏，标题、摘要和原文链接会保存在本机。" : "可放宽时间范围、清除关键词或切换机构；来源不可用时请查看来源状态。"}</p>{view !== "saved" && <Button className="mt-5" size="sm" variant="outline" onClick={clearFilters}>重置筛选</Button>}</div>}
@@ -202,7 +205,7 @@ export default function ResearchReportsPage() {
                 {item.rating && <span className="rounded-md bg-red-500/10 px-2 py-1 text-red-700 dark:text-red-400">{item.rating}</span>}
                 {unread && <span className="ml-auto flex items-center gap-1.5 text-primary"><span className="h-1.5 w-1.5 rounded-full bg-primary" />未读</span>}
               </div>
-              <button onClick={() => showDetails(item)} className="mt-3 text-left text-base font-semibold leading-7 hover:text-primary">{item.title}</button>
+              <PlainButton onClick={() => showDetails(item)} className="mt-3 text-left text-base font-semibold leading-7 hover:text-primary">{item.title}</PlainButton>
               <p className="mt-2 line-clamp-3 text-xs leading-6 text-muted-foreground">{item.summary || (item.region === "domestic" ? "公开目录未提供摘要，可查看机构、评级与目标价信息，或打开 PDF 阅读全文。" : "官网未提供摘要，可打开公开原文查看完整内容。")}</p>
               <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
                 <span className="flex items-center gap-1.5"><Landmark className="h-3.5 w-3.5" />{item.institution}</span>

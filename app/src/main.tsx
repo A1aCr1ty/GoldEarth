@@ -1,5 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import "@mantine/core/styles.layer.css";
+import { DesignProvider } from "@/components/layout/DesignProvider";
 import App from "./App";
 import "./index.css";
 import { applyUiScale, computeUiScale } from "@/lib/uiScale";
@@ -25,8 +27,8 @@ window.addEventListener("unhandledrejection", (e) => {
 // 窗口就成了一片空白，既看不到提示也刷新不出来。
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
+    <DesignProvider>
+      <ErrorBoundary><App /></ErrorBoundary>
+    </DesignProvider>
   </React.StrictMode>
 );

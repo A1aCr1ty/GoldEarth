@@ -1,3 +1,5 @@
+import { PlainButton } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useEffect, useState } from "react";
 import { BookOpen, Pause, Play, ExternalLink, ImageOff } from "lucide-react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
@@ -44,8 +46,8 @@ function GuideContent({ exercise }: { exercise: Exercise }) {
           <div className="overflow-hidden rounded-xl bg-zinc-950"><Photo src={media.frames[frame].src} alt={`${exercise.name}：${media.frames[frame].caption}`} className="aspect-[4/3] w-full object-contain" /></div>
           <p className="mt-3 text-center text-sm font-medium">{frame + 1} / {media.frames.length} · {media.frames[frame].caption}</p>
           {media.frames.length > 1 && <>
-            <div className="mt-3 grid grid-cols-2 gap-2">{media.frames.map((item, index) => <button key={item.src} type="button" aria-label={`查看${item.caption}`} aria-pressed={frame === index} onClick={() => { setPlaying(false); setFrame(index); }} className={`overflow-hidden rounded-lg border-2 text-left ${frame === index ? "border-primary" : "border-transparent"}`}><Photo src={item.src} alt={item.caption} className="h-24 w-full bg-zinc-950 object-contain" /><span className="block bg-muted px-2 py-1.5 text-xs">{index + 1}. {item.caption}</span></button>)}</div>
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><Button size="sm" variant="outline" onClick={() => setPlaying(!playing)}>{playing ? <Pause className="mr-2 h-4 w-4" /> : <Play className="mr-2 h-4 w-4" />}{playing ? "暂停轮播" : "轮播分解图"}</Button><label className="flex items-center gap-2 text-xs text-muted-foreground">切换间隔<select aria-label="分解图切换间隔" value={intervalMs} onChange={e => setIntervalMs(Number(e.target.value))} className="rounded border bg-background p-1"><option value={1800}>1.8 秒</option><option value={3000}>3 秒</option><option value={5000}>5 秒</option></select></label></div>
+            <div className="mt-3 grid grid-cols-2 gap-2">{media.frames.map((item, index) => <PlainButton key={item.src} type="button" aria-label={`查看${item.caption}`} aria-pressed={frame === index} onClick={() => { setPlaying(false); setFrame(index); }} className={`overflow-hidden rounded-lg border-2 text-left ${frame === index ? "border-primary" : "border-transparent"}`}><Photo src={item.src} alt={item.caption} className="h-24 w-full bg-zinc-950 object-contain" /><span className="block bg-muted px-2 py-1.5 text-xs">{index + 1}. {item.caption}</span></PlainButton>)}</div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><Button size="sm" variant="outline" onClick={() => setPlaying(!playing)}>{playing ? <Pause className="mr-2 h-4 w-4" /> : <Play className="mr-2 h-4 w-4" />}{playing ? "暂停轮播" : "轮播分解图"}</Button><label className="flex items-center gap-2 text-xs text-muted-foreground">切换间隔<FieldSelect aria-label="分解图切换间隔" value={intervalMs} onChange={e => setIntervalMs(Number(e.target.value))} className="rounded border bg-background p-1"><option value={1800}>1.8 秒</option><option value={3000}>3 秒</option><option value={5000}>5 秒</option></FieldSelect></label></div>
           </>}
           <p className="mt-3 text-xs leading-5 text-muted-foreground">离线真人照片{media.frames.length > 1 ? "，展示关键姿势；轮播不是连续动作视频，不代表训练节奏。" : "，展示保持姿势。"}</p>
           {media.note && <p className="mt-3 rounded-lg border bg-muted/40 p-3 text-xs leading-6"><span className="font-semibold">示范说明：</span>{media.note}</p>}
@@ -64,5 +66,5 @@ function GuideContent({ exercise }: { exercise: Exercise }) {
 }
 
 export function ExerciseGuide({ exercise }: { exercise: Exercise }) {
-  return <Dialog><DialogTrigger asChild><Button size="sm" variant="outline"><BookOpen className="mr-2 h-4 w-4" />动作示范</Button></DialogTrigger><DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto"><GuideContent key={exercise.id} exercise={exercise} /></DialogContent></Dialog>;
+  return <Dialog><DialogTrigger><Button size="sm" variant="outline"><BookOpen className="mr-2 h-4 w-4" />动作示范</Button></DialogTrigger><DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto"><GuideContent key={exercise.id} exercise={exercise} /></DialogContent></Dialog>;
 }

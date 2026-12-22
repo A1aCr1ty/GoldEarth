@@ -1,8 +1,9 @@
+import { FieldInput, PlainButton } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ArcMenu, popup, type Actions, type Popup } from "@/components/markdown/ArcMenu";
 import { tauri } from "@/lib/tauri";
@@ -165,12 +166,12 @@ export default function NotesPage() {
   }
   function row(n: Note) {
     const Icon = n.format === "todo" ? ListChecks : FileText;
-    return <button key={n.id} className="arc-file" title={n.title || "未命名笔记"} aria-current={currentId === n.id}
+    return <PlainButton key={n.id} className="arc-file" title={n.title || "未命名笔记"} aria-current={currentId === n.id}
       draggable onDragStart={e => e.dataTransfer.setData("application/x-goldearth-note", n.id)}
       onClick={() => void handleSelect(n.id)} onContextMenu={e => setMenu(popup(e, noteActions(n)))}>
       <Icon size={15} /><span className="min-w-0 flex-1 truncate text-left">{currentId === n.id ? title || "未命名笔记" : n.title || "未命名笔记"}</span>
       {stars.includes(n.id) && <Star size={12} fill="currentColor" />}
-    </button>;
+    </PlainButton>;
   }
   const [reloadTick, setReloadTick] = useState(0);
   const [saveStatus, setSaveStatus] = useState("已自动保存");
@@ -181,7 +182,7 @@ export default function NotesPage() {
   const draft = useRef<NoteSnapshot | null>(null);
   const saving = useRef<Promise<boolean> | null>(null);
   const blocked = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const handleSave = useCallback((): Promise<boolean> => {
     clearTimeout(timer.current);
     if (saving.current) return saving.current;
@@ -353,18 +354,18 @@ export default function NotesPage() {
       {!collapsed && !focused && <aside className="arc-sidebar" style={{ width }}
         onContextMenu={e => { if (!(e.target instanceof HTMLInputElement)) setMenu(popup(e, listActions())); }}>
         <div className="flex items-center gap-1 px-1 pb-2">
-          <button className="arc-icon" title="收起侧边栏" onClick={() => setCollapsed(true)}><PanelLeft size={17}/></button>
+          <PlainButton className="arc-icon" title="收起侧边栏" onClick={() => setCollapsed(true)}><PanelLeft size={17}/></PlainButton>
           <strong className="flex-1 truncate text-sm">笔记空间</strong>
-          <button className="arc-icon" title="更多操作" onClick={e => setMenu(popup(e,listActions()))}><Ellipsis size={17}/></button>
-          <button className="arc-icon" title="新建文档" onClick={() => void createDocument(null)}><Plus size={18}/></button>
+          <PlainButton className="arc-icon" title="更多操作" onClick={e => setMenu(popup(e,listActions()))}><Ellipsis size={17}/></PlainButton>
+          <PlainButton className="arc-icon" title="新建文档" onClick={() => void createDocument(null)}><Plus size={18}/></PlainButton>
         </div>
-        <label className="arc-search"><Search size={15}/><input ref={search} aria-label="搜索笔记" placeholder="搜索笔记" value={query} onChange={e => setQuery(e.target.value)} />
-          {query ? <button title="清除" onClick={() => setQuery("")}><X size={14}/></button> : <kbd>Ctrl K</kbd>}</label>
+        <label className="arc-search"><Search size={15}/><FieldInput ref={search} aria-label="搜索笔记" placeholder="搜索笔记" value={query} onChange={e => setQuery(e.target.value)} />
+          {query ? <PlainButton title="清除" onClick={() => setQuery("")}><X size={14}/></PlainButton> : <kbd>Ctrl K</kbd>}</label>
         <ScrollArea className="min-h-0 flex-1">
           {favorites.length > 0 && <div className="arc-favorites">{favorites.map(n =>
-            <button key={n.id} title={"收藏 · " + n.title} onClick={() => void handleSelect(n.id)} onContextMenu={e => setMenu(popup(e,noteActions(n)))}>
+            <PlainButton key={n.id} title={"收藏 · " + n.title} onClick={() => void handleSelect(n.id)} onContextMenu={e => setMenu(popup(e,noteActions(n)))}>
               <Star size={15} /><span className="w-full truncate">{n.title || "未命名笔记"}</span>
-            </button>)}</div>}
+            </PlainButton>)}</div>}
           {pinned.length > 0 && <><div className="arc-label"><Pin size={12}/>置顶</div>{pinned.map(row)}</>}
           <div className="arc-label"><Layers size={13}/>文档<span className="ml-auto">{ordered.length}</span></div>
           {folders.map(f => {
@@ -372,7 +373,7 @@ export default function NotesPage() {
             const folded = !query && closed.includes(f.id);
             if (!notes.length && (query || !f.id)) return null;
             return <div key={f.id}>
-              <button className="arc-file arc-folder" aria-expanded={!folded}
+              <PlainButton className="arc-file arc-folder" aria-expanded={!folded}
                 onDragOver={e => { if (e.dataTransfer.types.includes("application/x-goldearth-note")) e.preventDefault(); }}
                 onDrop={e => {
                   e.preventDefault();
@@ -382,14 +383,14 @@ export default function NotesPage() {
                 onClick={() => setClosed(toggle(closed,f.id))} onContextMenu={e => setMenu(popup(e,listActions(f.id || null)))}>
                 <ChevronRight size={13} className={folded ? "" : "rotate-90"}/><Folder size={15}/>
                 <span className="min-w-0 flex-1 truncate text-left">{f.name}</span><small>{notes.length}</small>
-              </button>
+              </PlainButton>
               {!folded && <div className="pl-3">{notes.map(row)}</div>}
             </div>;
           })}
           {ordered.filter(n => n.categoryId && !categories.some(c => c.id === n.categoryId) && !pins.includes(n.id)).map(row)}
           {!ordered.length && <p className="p-3 text-xs text-muted-foreground">{query ? "没有匹配的笔记" : "点击 + 新建文档"}</p>}
         </ScrollArea>
-        <button className="arc-file" onClick={() => void createDocument(null)}><FilePlus2 size={16}/>新建文档</button>
+        <PlainButton className="arc-file" onClick={() => void createDocument(null)}><FilePlus2 size={16}/>新建文档</PlainButton>
         <div className="arc-resize" role="separator" aria-label="调整侧边栏宽度" tabIndex={0}
           onDoubleClick={() => setWidth(224)}
           onKeyDown={e => { if (e.key.startsWith("Arrow")) setWidth(Math.min(340, Math.max(160, width + (e.key === "ArrowLeft" ? -12 : 12)))); }}
@@ -398,7 +399,7 @@ export default function NotesPage() {
       </aside>}
       <section className={"arc-sheet flex min-h-0 min-w-0 flex-1 flex-col bg-background " +
         (focused && note ? "fixed inset-0 z-40" : "")}>
-        {collapsed && !note && <button className="arc-icon" title="展开侧边栏" onClick={() => setCollapsed(false)}><PanelLeft size={17}/></button>}
+        {collapsed && !note && <PlainButton className="arc-icon" title="展开侧边栏" onClick={() => setCollapsed(false)}><PanelLeft size={17}/></PlainButton>}
         {!note ? (
           <div className="m-auto flex flex-col items-center gap-4 text-sm text-muted-foreground">
             <FileText size={35} strokeWidth={1.3}/>选择一篇笔记，或开始写作
@@ -407,33 +408,27 @@ export default function NotesPage() {
         ) : (
           <>
             <div className="arc-top">
-              {collapsed && !focused && <button className="arc-icon" title="展开侧边栏" onClick={() => setCollapsed(false)}><PanelLeft size={17}/></button>}
-              <button className="arc-icon" aria-label="笔记属性" title="笔记属性" aria-expanded={details} onClick={() => setDetails(!details)}><SlidersHorizontal size={16}/></button>
+              {collapsed && !focused && <PlainButton className="arc-icon" title="展开侧边栏" onClick={() => setCollapsed(false)}><PanelLeft size={17}/></PlainButton>}
+              <PlainButton className="arc-icon" aria-label="笔记属性" title="笔记属性" aria-expanded={details} onClick={() => setDetails(!details)}><SlidersHorizontal size={16}/></PlainButton>
               <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{categories.find(c => c.id === categoryId)?.name || "未分类"}　/　{title || "未命名笔记"}</span>
-              <button className="arc-icon" title="保存 (Ctrl S)" onClick={() => { if (!external) blocked.current = false; void handleSave(); }}><Save size={16}/></button>
-              {!focused && <button className="arc-icon" aria-pressed={chatOpen} title="助手" onClick={() => { setSideId(undefined); setChatOpen(!chatOpen); setRequest(undefined); }}><Bot size={17}/></button>}
-              <button className="arc-icon" title={focused ? "退出专注 (Esc)" : "专注写作"} aria-label={focused ? "退出专注" : "专注写作"}
+              <PlainButton className="arc-icon" title="保存 (Ctrl S)" onClick={() => { if (!external) blocked.current = false; void handleSave(); }}><Save size={16}/></PlainButton>
+              {!focused && <PlainButton className="arc-icon" aria-pressed={chatOpen} title="助手" onClick={() => { setSideId(undefined); setChatOpen(!chatOpen); setRequest(undefined); }}><Bot size={17}/></PlainButton>}
+              <PlainButton className="arc-icon" title={focused ? "退出专注 (Esc)" : "专注写作"} aria-label={focused ? "退出专注" : "专注写作"}
                 onClick={() => { setDetails(false); setFocused(!focused); }}>
                 {focused ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-              </button>
-              <button className="arc-icon" title="文档菜单" onClick={e => setMenu(popup(e,noteActions(note)))}><Ellipsis size={18}/></button>
+              </PlainButton>
+              <PlainButton className="arc-icon" title="文档菜单" onClick={e => setMenu(popup(e,noteActions(note)))}><Ellipsis size={18}/></PlainButton>
             </div>
             <div hidden={!details} className={details ? "flex flex-wrap items-center gap-2 border-b bg-muted/40 px-4 py-2" : ""}>
-              <Select value={categoryId ?? "__none__"} onValueChange={(v) => setCategoryId(v === "__none__" ? null : v)}>
-                <SelectTrigger className="h-8 w-40 shrink-0"><SelectValue placeholder="选择分类" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">未分类</SelectItem>
-                  {categories.map((c) => (<SelectItem key={c.id} value={c.id}>{c.icon} {c.name}</SelectItem>))}
-                </SelectContent>
-              </Select>
-              <Select value={format} onValueChange={(v) => setFormat(v as NoteFormat)}>
-                <SelectTrigger className="h-8 w-28 shrink-0"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="markdown">Markdown</SelectItem>
-                  <SelectItem value="plain">纯文本</SelectItem>
-                  <SelectItem value="todo">待办</SelectItem>
-                </SelectContent>
-              </Select>
+              <FieldSelect value={categoryId ?? "__none__"} onValueChange={(v) => setCategoryId(v === "__none__" ? null : v)} className="h-8 w-40 shrink-0" placeholder="选择分类" >
+                  <option value="__none__">未分类</option>
+                  {categories.map((c) => (<option key={c.id} value={c.id}>{c.icon} {c.name}</option>))}
+                </FieldSelect>
+              <FieldSelect value={format} onValueChange={(v) => setFormat(v as NoteFormat)} className="h-8 w-28 shrink-0" >
+                  <option value="markdown">Markdown</option>
+                  <option value="plain">纯文本</option>
+                  <option value="todo">待办</option>
+                </FieldSelect>
               <Input className="h-8 w-36 shrink-0" value={tagsInput} onChange={(e) => setTagsInput(e.target.value)} placeholder="标签（逗号分隔）" />
               <Button size="icon" variant="ghost" className="shrink-0" onClick={() => handleDelete()} aria-label="删除"><Trash2 className="h-4 w-4 text-destructive" /></Button>
             </div>
@@ -476,8 +471,8 @@ export default function NotesPage() {
       </section>
       {side && !focused && note && <aside className="arc-sheet arc flex min-w-0 flex-1 flex-col bg-background">
         <div className="arc-top"><FileText size={16}/><span className="flex-1 truncate text-sm">{side.title}</span>
-          <button title="切换到此文档" className="arc-icon" onClick={async () => { if (await handleSave()) { setSideId(note.id); select(side.id); } }}><Columns2 size={16}/></button>
-          <button title="关闭分屏" className="arc-icon" onClick={() => setSideId(undefined)}><X size={16}/></button>
+          <PlainButton title="切换到此文档" className="arc-icon" onClick={async () => { if (await handleSave()) { setSideId(note.id); select(side.id); } }}><Columns2 size={16}/></PlainButton>
+          <PlainButton title="关闭分屏" className="arc-icon" onClick={() => setSideId(undefined)}><X size={16}/></PlainButton>
         </div>
         <article className="w-full">{side.format === "markdown" ? <ReactMarkdown rehypePlugins={[arcMarks]} remarkPlugins={[remarkGfm]}>{side.content}</ReactMarkdown> : <div className="whitespace-pre-wrap">{side.content}</div>}</article>
       </aside>}

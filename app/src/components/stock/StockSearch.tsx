@@ -1,3 +1,4 @@
+import { PlainButton } from "@/components/ui/fields";
 import { useEffect, useId, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -109,7 +110,7 @@ export function StockSearch({ items, onAdd }: {
             {loading || composing ? (
               <p role="status" className="px-3 py-3 text-xs text-muted-foreground">{composing ? "输入名称后搜索…" : "正在搜索…"}</p>
             ) : suggestions.length ? suggestions.map((stock, index) => (
-              <button key={stock.code} id={`${listId}-${index}`} type="button" role="option"
+              <PlainButton key={stock.code} id={`${listId}-${index}`} type="button" role="option"
                 aria-selected={index === active} disabled={adding}
                 className={`flex w-full min-w-0 items-center justify-between gap-2 px-2 py-2 text-left text-xs hover:bg-accent ${index === active ? "bg-accent" : ""}`}
                 onMouseEnter={() => setActive(index)} onMouseDown={(e) => e.preventDefault()}
@@ -117,7 +118,7 @@ export function StockSearch({ items, onAdd }: {
                 <span className="min-w-0"><span className="block truncate font-medium">{stock.name}</span>
                   <span className="text-muted-foreground">{stock.market} · {stock.code.slice(2)}</span></span>
                 {items.some((item) => item.code === stock.code) && <span className="shrink-0 text-muted-foreground">已添加</span>}
-              </button>
+              </PlainButton>
             )) : !error && <p role="status" className="px-3 py-3 text-xs text-muted-foreground">未找到匹配的沪深京 A 股</p>}
           </div>
           {error && <p role="alert" className="break-words border-t px-2 py-2 text-xs text-destructive">{error}</p>}

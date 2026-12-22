@@ -147,3 +147,16 @@ test('the compact guide exposes every day in its complete itinerary dialog', () 
   const html = renderCard(7, true);
   for (const text of ['查看完整 7 天攻略', '每日行程', '交通预算', '美食准备', '第 7 天', '浙博与城市留白', '6 晚']) assert.ok(html.includes(text), text);
 });
+
+test('switching destinations bypasses the daily cache while refresh keeps the destination', async () => {
+  const flags = [];
+  const store = setup(async (date, force, days, nextDestination) => {
+    flags.push([force, nextDestination]);
+    return report(date, days);
+  });
+  const { load } = store.getState();
+  await load('2026-12-22');
+  await load('2026-12-22', false, 3, true);
+  await load('2026-12-22', true);
+  assert.deepEqual(flags, [[false, false], [true, true], [true, false]]);
+});

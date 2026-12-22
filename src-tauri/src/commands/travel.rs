@@ -7,8 +7,9 @@ pub async fn daily_travel(
     date: String,
     force: Option<bool>,
     days: Option<usize>,
+    next_destination: Option<bool>,
 ) -> Result<travel::DailyTravel, String> {
     let days = days.unwrap_or(3);
     let cache = state.storage.root().join("data").join(format!("daily-travel-{days}d.json"));
-    travel::daily(&cache, &date, force.unwrap_or(false), days).await
+    travel::daily(&cache, &date, force.unwrap_or(false), days, next_destination.unwrap_or(false)).await
 }

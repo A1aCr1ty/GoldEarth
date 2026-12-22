@@ -4,7 +4,7 @@ export const tauri = {
   strategySnapshot() { return invoke<import("./strategyPlatform").StrategySnapshot>("strategy_snapshot"); },
   strategyReview() { return invoke<import("./strategyPlatform").StrategySnapshot>("strategy_review"); },
   ping(): Promise<string> { return invoke<string>("ping"); },
-  dailyTravel(date: string, force = false, days = 3) { return invoke<import("@/types").DailyTravel>("daily_travel", { date, force, days }); },
+  dailyTravel(date: string, force = false, days = 3, nextDestination = false) { return invoke<import("@/types").DailyTravel>("daily_travel", { date, force, days, nextDestination }); },
   listCategories() { return invoke<import("@/types").Category[]>("list_categories"); },
   listCategoryHtmlFiles() { return invoke<import("@/types").CategoryHtmlFile[]>("list_category_html_files"); },
   readCategoryHtmlFile(categoryId: string | null, name: string) { return invoke<string>("read_category_html_file", { categoryId, name }); },

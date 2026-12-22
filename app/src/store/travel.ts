@@ -6,7 +6,7 @@ interface TravelState {
   report: DailyTravel | null;
   loading: boolean;
   error?: string;
-  load: (date: string, force?: boolean, days?: number) => Promise<void>;
+  load: (date: string, force?: boolean, days?: number, nextDestination?: boolean) => Promise<void>;
 }
 let requestId = 0;
 let pending: { key: string; task: Promise<void> } | null = null;
@@ -15,7 +15,8 @@ let lastCompletedAt = 0;
 
 export const useTravel = create<TravelState>((set, get) => ({
   report: null, loading: false,
-  load(date, force = false, days = 3) {
+  load(date, force = false, days = 3, nextDestination = false) {
+    if (nextDestination) force = true;
     const key = `${date}:${days}`;
     // Retry offline snapshots after a short cooldown; concurrent refreshes share
     // the same request rather than queueing behind the backend load lock.
@@ -29,7 +30,7 @@ export const useTravel = create<TravelState>((set, get) => ({
     set({ loading: true, error: undefined });
     let request = requests.get(key);
     if (!request) {
-      request = tauri.dailyTravel(date, force, days).finally(() => requests.delete(key));
+      request = tauri.dailyTravel(date, force, days, nextDestination).finally(() => requests.delete(key));
       requests.set(key, request);
     }
     const task = request.then((report) => {

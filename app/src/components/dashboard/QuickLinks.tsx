@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { Bot, FileText, FolderTree, TrendingUp, type LucideIcon } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { tauri } from "@/lib/tauri";
 
 interface QuickLink {
@@ -9,7 +8,6 @@ interface QuickLink {
   label: string;
   hint: string;
   icon: LucideIcon;
-  /** 有统计数字时替换 hint */
   countKey?: "notes" | "categories";
 }
 
@@ -20,7 +18,7 @@ const LINKS: QuickLink[] = [
   { to: "/agents", label: "Agent", hint: "本地 CLI 对话", icon: Bot },
 ];
 
-export function QuickLinks() {
+export function QuickLinks({ onNavigate }: { onNavigate?: () => void }) {
   const [counts, setCounts] = useState<{ notes: number; categories: number } | null>(null);
 
   useEffect(() => {
@@ -33,26 +31,24 @@ export function QuickLinks() {
   }, []);
 
   return (
-    <Card>
-      <CardHeader className="p-4 pb-2">
-        <CardTitle className="text-sm">快捷入口</CardTitle>
-      </CardHeader>
-      <CardContent className="grid grid-cols-2 gap-2 p-4 pt-0">
-        {LINKS.map(({ to, label, hint, icon: Icon, countKey }) => (
-          <NavLink
-            key={to}
-            to={to}
-            className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors hover:bg-accent"
-          >
-            <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0">
-              <span className="block truncate">{label}</span>
-              <span className="block truncate text-[0.6875rem] text-muted-foreground">{hintFor(hint, countKey, counts)}</span>
-            </span>
-          </NavLink>
-        ))}
-      </CardContent>
-    </Card>
+    <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2">
+      {LINKS.map(({ to, label, hint, icon: Icon, countKey }) => (
+        <NavLink
+          key={to}
+          to={to}
+          onClick={onNavigate}
+          className="group flex items-center gap-3 rounded-xl border border-border/80 bg-background/40 px-3.5 py-3 text-sm transition-all hover:border-primary/35 hover:bg-primary/5"
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <Icon className="h-4 w-4" />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate font-medium">{label}</span>
+            <span className="block truncate text-xs text-muted-foreground">{hintFor(hint, countKey, counts)}</span>
+          </span>
+        </NavLink>
+      ))}
+    </div>
   );
 }
 

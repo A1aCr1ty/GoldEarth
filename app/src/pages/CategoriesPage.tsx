@@ -1,3 +1,6 @@
+import { PageHeader } from "@/components/layout/PageHeader";
+import { FieldInput, PlainButton } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,7 +16,6 @@ import { useCategories } from "@/store/categories";
 import { useNotes } from "@/store/notes";
 import { useLibrary } from "@/store/library";
 import { errText } from "@/lib/errors";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 export default function CategoriesPage() {
   const { items, refresh, create, remove, loading, error } = useCategories();
   const notes = useNotes((s) => s.items);
@@ -134,14 +136,14 @@ export default function CategoriesPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
+      <PageHeader>
         <div>
           <h1 className="text-lg font-semibold">分类</h1>
           <p className="text-xs text-muted-foreground">按文件夹浏览笔记和 HTML 图表，点击文件直接打开</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
         <Dialog open={importOpen} onOpenChange={setImportOpen}>
-          <DialogTrigger asChild>
+          <DialogTrigger>
             <Button size="sm" variant="outline" disabled={selectedNotes.size === 0} onClick={() => setImportOpen(true)}><BookOpen className="h-4 w-4" /> 加入知识库{selectedNotes.size ? ` (${selectedNotes.size})` : ""}</Button>
           </DialogTrigger>
           <DialogContent>
@@ -150,12 +152,9 @@ export default function CategoriesPage() {
               <DialogDescription>将分类文件夹中已选的 {selectedNotes.size} 个文件复制到知识库，原文件会保留。</DialogDescription>
             </DialogHeader>
             {libraryCategories.length ? (
-              <Select value={libraryCategoryId} onValueChange={setLibraryCategoryId}>
-                <SelectTrigger><SelectValue placeholder="选择知识库分类" /></SelectTrigger>
-                <SelectContent>
-                  {libraryCategories.map((category) => <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <FieldSelect value={libraryCategoryId} onValueChange={setLibraryCategoryId} placeholder="选择知识库分类" >
+                  {libraryCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                </FieldSelect>
             ) : (
               <p className="text-sm text-muted-foreground">知识库还没有分类，请先到知识库页面新建一个分类。</p>
             )}
@@ -171,7 +170,7 @@ export default function CategoriesPage() {
           </DialogContent>
         </Dialog>
         <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
+          <DialogTrigger>
             <Button size="sm"><Plus className="h-4 w-4" /> 新建分类</Button>
           </DialogTrigger>
           <DialogContent>
@@ -193,7 +192,7 @@ export default function CategoriesPage() {
           </DialogContent>
         </Dialog>
         </div>
-      </header>
+      </PageHeader>
       <div className="flex flex-wrap items-center gap-3 border-b px-4 py-3">
         <div className="relative min-w-40 flex-1 sm:max-w-sm">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -217,7 +216,7 @@ export default function CategoriesPage() {
               return (
                 <Card key={folder.id} className="min-w-0 overflow-hidden">
                   <CardHeader className="flex-row items-start gap-1 space-y-0 p-3">
-                    <button className="flex min-w-0 flex-1 items-start gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => toggleFolder(folder.id)} aria-expanded={expanded} aria-controls={`folder-${folder.id}`}>
+                    <PlainButton className="flex min-w-0 flex-1 items-start gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => toggleFolder(folder.id)} aria-expanded={expanded} aria-controls={`folder-${folder.id}`}>
                       {expanded ? <ChevronDown className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />}
                       <span className="shrink-0 text-xl" aria-hidden>{folder.icon || "📁"}</span>
                       <div className="min-w-0 flex-1">
@@ -225,7 +224,7 @@ export default function CategoriesPage() {
                         {folder.description && <CardDescription className="mt-0.5 line-clamp-2 text-xs">{folder.description}</CardDescription>}
                       </div>
                       <Badge variant="secondary" className="mt-0.5 shrink-0">{folder.notes.length + folder.htmlFiles.length}</Badge>
-                    </button>
+                    </PlainButton>
                     {folder.id !== "__unassigned__" && (
                       <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={() => void handleRemove(folder.id, folder.name)} aria-label={`删除分类 ${folder.name}`}>
                         <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
@@ -241,18 +240,18 @@ export default function CategoriesPage() {
                       ) : (
                         <ul className="max-h-80 divide-y overflow-y-auto">
                           {folder.visibleHtml.map(file => <li key={`html:${file.name}`}>
-                            <button className="group flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none" onClick={() => void openHtml(file)} title={`打开 ${file.name}`}>
+                            <PlainButton className="group flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none" onClick={() => void openHtml(file)} title={`打开 ${file.name}`}>
                               <Code2 className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
                               <div className="min-w-0 flex-1"><p className="truncate text-sm">{file.name}</p><p className="mt-0.5 text-[0.6875rem] text-muted-foreground">HTML 图表 · 更新于 {new Date(file.updatedAt).toLocaleDateString()}</p></div>
                               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                            </button>
+                            </PlainButton>
                           </li>)}
                           {folder.visibleNotes.map((note) => {
                             const Icon = note.format === "todo" ? ListTodo : FileText;
                             return (
                               <li key={note.id} className="flex items-stretch">
                                 <div className="flex items-center gap-2 px-3">
-                                  <input
+                                  <FieldInput
                                     type="checkbox"
                                     aria-label={`选择 ${note.title || "未命名笔记"} 加入知识库`}
                                     checked={selectedNotes.has(note.id)}
@@ -264,14 +263,14 @@ export default function CategoriesPage() {
                                     className="h-4 w-4 accent-primary"
                                   />
                                 </div>
-                                <button className="group flex min-w-0 flex-1 items-center gap-3 py-3 pr-4 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none" onClick={() => { selectNote(note.id); navigate("/notes"); }} title={`打开 ${note.title || "未命名笔记"}`}>
+                                <PlainButton className="group flex min-w-0 flex-1 items-center gap-3 py-3 pr-4 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none" onClick={() => { selectNote(note.id); navigate("/notes"); }} title={`打开 ${note.title || "未命名笔记"}`}>
                                   <Icon className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
                                   <div className="min-w-0 flex-1">
                                     <p className="truncate text-sm">{note.title || "未命名笔记"}</p>
                                     <p className="mt-0.5 text-[0.6875rem] text-muted-foreground">{note.format === "todo" ? "待办" : note.format === "plain" ? "纯文本" : "Markdown"} · 更新于 {new Date(note.updatedAt).toLocaleDateString()}</p>
                                   </div>
                                   <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                </button>
+                                </PlainButton>
                               </li>
                             );
                           })}

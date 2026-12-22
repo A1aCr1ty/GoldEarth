@@ -42,7 +42,7 @@ export const NAV_TREE: SidebarGroup[] = [
     label: "每日",
     icon: "compass",
     children: [
-      { to: "/home", label: "天气", icon: "dashboard", hint: "天气、日历与每日推荐" },
+      { to: "/home", label: "今日概览", icon: "dashboard", hint: "天气、日历与每日推荐" },
       { to: "/explore", label: "冲浪", icon: "compass", hint: "热门社区与热榜" },
       { to: "/xiaxingqiu", label: "虾星球", icon: "compass", hint: "虾星球动态、话题与消息" },
       { to: "/cocktails", label: "便利店调酒", icon: "cocktail", hint: "简单配方、制作步骤与成品照片" },
@@ -62,6 +62,7 @@ export const NAV_TREE: SidebarGroup[] = [
       {
         id: "market-goods",
         label: "价格与销量",
+        icon: "tags",
         children: [
           { to: "/prices", label: "价格", icon: "tags", hint: "多品类商品价格追踪" },
           { to: "/housing", label: "房价趋势", icon: "building", hint: "二手房挂牌与成交趋势" },
@@ -72,6 +73,7 @@ export const NAV_TREE: SidebarGroup[] = [
       {
         id: "market-finance",
         label: "金融",
+        icon: "trending",
         children: [
           { to: "/macro-finance", label: "宏观金融分析", icon: "trending", hint: "有猫译视频定时同步、宏观议题与 AI 总结" },
           { to: "/research-reports", label: "投资研报", icon: "book", hint: "每日汇总国内券商与海外投行公开研究" },

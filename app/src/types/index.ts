@@ -93,8 +93,12 @@ export interface AppSettings {
   theme?: string;
   /** 主题色 key：default / blue / violet / teal / green / amber / rose */
   accent?: string;
-  /** 字体 key：system / sans / serif / kai / mono */
+  /** 旧版单一字体 key（兼容保留） */
   font?: string;
+  /** 中文字体 key：system / sans / dengxian / serif / kai / fangsong */
+  fontZh?: string;
+  /** 其它（字母与数字）字体 key：system / sans / serif / mono */
+  fontEn?: string;
   /** 字号倍数：0.85 – 1.35 */
   fontScale?: number;
   /** 生日 YYYY-MM-DD，用来推星座运势；留空则首页轮播十二星座 */

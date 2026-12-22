@@ -1,5 +1,6 @@
 //! 每日国内旅行灵感：日期轮换路线参考，联网聚合相关攻略，保存当天检索结果。
 mod search;
+mod ranking;
 mod plans;
 use chrono::{Datelike, NaiveDate, Utc};
 use once_cell::sync::Lazy;
@@ -77,10 +78,6 @@ static CATALOG: Lazy<Vec<Destination>> = Lazy::new(|| {
 });
 static LOAD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn destination_for(date: NaiveDate) -> Destination {
-    CATALOG[date.num_days_from_ce().rem_euclid(CATALOG.len() as i32) as usize].clone()
-}
-
 fn read_cache(path: &Path, date: &str, destination: &Destination) -> Option<DailyTravel> {
     let mut saved: DailyTravel = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
     if saved.schema_version != 1
@@ -100,14 +97,14 @@ fn read_cache(path: &Path, date: &str, destination: &Destination) -> Option<Dail
     Some(saved)
 }
 
-pub async fn daily(path: &Path, date: &str, force: bool, days: usize) -> Result<DailyTravel, String> {
+pub async fn daily(path: &Path, date: &str, force: bool, days: usize, next_destination: bool) -> Result<DailyTravel, String> {
     let day =
         NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| "推荐日期格式应为 YYYY-MM-DD")?;
     if !(2000..=2200).contains(&day.year()) {
         return Err("推荐日期超出支持范围".into());
     }
-    let destination = plans::for_days(destination_for(day), days)?;
     let _guard = LOAD_LOCK.lock().await;
+    let destination = ranking::select(path, date, days, next_destination)?;
     let cached = read_cache(path, date, &destination);
     if !force {
         if let Some(saved) = cached.as_ref() {
@@ -121,6 +118,12 @@ pub async fn daily(path: &Path, date: &str, force: bool, days: usize) -> Result<
             .ok()
             .and_then(|u| u.host_str().map(|h| h.ends_with(".gov.cn")))
             .unwrap_or(false)
+    });
+    let mut titles = std::collections::HashSet::new();
+    sources.retain(|source| {
+        let key: String = source.title.split(['|', '｜', '_']).next().unwrap_or_default()
+            .chars().filter(|c| c.is_alphanumeric()).collect();
+        titles.insert(key.to_lowercase())
     });
     sources.truncate(6);
     if sources.is_empty() {
@@ -159,7 +162,7 @@ pub async fn daily(path: &Path, date: &str, force: bool, days: usize) -> Result<
     Ok(report)
 }
 
-fn save_cache(path: &Path, report: &DailyTravel) -> Result<(), String> {
+fn save_cache(path: &Path, report: &impl Serialize) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -259,15 +262,16 @@ mod tests {
     use super::*;
     #[test]
     fn daily_selection_is_stable_and_changes_across_midnight() {
-        let day = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
-        assert_eq!(destination_for(day).id, destination_for(day).id);
-        for offset in 0..30 {
-            let date = day + chrono::Duration::days(offset);
-            assert_ne!(
-                destination_for(date).id,
-                destination_for(date.succ_opt().unwrap()).id
-            );
-        }
+        let root = std::env::temp_dir().join(format!("travel-history-{}", uuid::Uuid::new_v4()));
+        let path = root.join("daily.json");
+        let first = ranking::select(&path, "2026-10-16", 3, false).unwrap();
+        assert_eq!(ranking::select(&path, "2026-10-16", 7, false).unwrap().id, first.id);
+        let second = ranking::select(&path, "2026-10-17", 3, false).unwrap();
+        assert_ne!(first.id, second.id);
+        assert_ne!(first.region, second.region);
+        assert_eq!(second.name, "沙坡头");
+        fs::remove_file(root.join("travel-history.json")).unwrap();
+        fs::remove_dir(root).unwrap();
         assert!(CATALOG
             .iter()
             .all(|d| d.route.len() == d.days && safe_url(&d.reference_url)));
@@ -290,8 +294,7 @@ mod tests {
     fn cache_only_applies_to_the_matching_day_and_can_be_replaced() {
         let root = std::env::temp_dir().join(format!("goldearth-travel-{}", uuid::Uuid::new_v4()));
         let path = root.join("daily-travel.json");
-        let day = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
-        let destination = destination_for(day);
+        let destination = CATALOG[0].clone();
         let report = DailyTravel {
             schema_version: 1,
             date: "2026-10-16".into(),

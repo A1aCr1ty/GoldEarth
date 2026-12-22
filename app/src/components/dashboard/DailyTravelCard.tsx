@@ -1,4 +1,6 @@
+import { PlainButton } from "@/components/ui/fields";
 import { useEffect, useRef, useState } from "react";
+import { SegmentedControl } from "@mantine/core";
 import { ArrowUpRight, Compass, GripHorizontal, MapPin, RefreshCw, Route } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -24,8 +26,8 @@ function saveSize(key: string, value: number | null) {
 const MIN_HEIGHT = 420, MAX_HEIGHT = 1400;
 
 function RouteDays({ place }: { place: TravelDestination }) {
-  return <div className="grid gap-3 sm:grid-cols-2">
-    {place.route.map(day => <div key={day.title} className="min-w-0 rounded-lg border bg-muted/20 p-3">
+  return <div className="grid gap-3 travel-days sm:grid-cols-2">
+    {place.route.map(day => <div key={day.title} className="min-w-0 rounded-xl bg-muted/50 p-3">
       <h4 className="mb-2 text-xs font-medium">{day.title}</h4>
       <ol className="space-y-2">{day.stops.map((stop, index) => <li key={`${index}:${stop}`} className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
         <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[0.625rem] text-primary">{index + 1}</span>{stop}
@@ -106,7 +108,7 @@ export function DailyTravelCard({ date, compact = false }: { date: string; compa
   </div>;
 
   return <>
-    <Card ref={cardRef} style={compact ? { height: cardHeight ?? undefined, minHeight: MIN_HEIGHT } : undefined} className={`min-w-0 overflow-hidden ${compact ? "flex h-full flex-col" : ""}`}>
+    <Card ref={cardRef} data-travel="" style={compact ? { height: cardHeight ?? undefined, minHeight: MIN_HEIGHT } : undefined} className={`min-w-0 overflow-hidden ${compact ? "flex h-full flex-col" : ""}`}>
       <CardContent className={`p-0 ${compact ? "flex min-h-0 flex-1 flex-col" : ""}`}>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
           <div className="flex items-center gap-2"><Compass className="h-4 w-4 text-primary" /><h2 className="text-sm font-semibold">每日旅行推荐</h2><span className="rounded-full bg-muted px-2 py-0.5 text-[0.625rem] text-muted-foreground">国内</span></div>
@@ -116,33 +118,45 @@ export function DailyTravelCard({ date, compact = false }: { date: string; compa
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-2" role="group" aria-label="旅行天数">
           <span className="mr-1 text-xs text-muted-foreground">想玩几天</span>
-          {[2, 3, 5, 7].map(value => <Button key={value} size="sm" variant={days === value ? "default" : "ghost"} className="h-7 px-2.5 text-xs" aria-pressed={days === value} onClick={() => setDays(value)}>{value} 天</Button>)}
+          <SegmentedControl size="xs" radius="xl" disabled={loading} value={String(days)}
+            data={[2, 3, 5, 7].map(value => ({ value: String(value), label: value + " 天" }))}
+            onChange={value => setDays(Number(value))} />
+          <Button variant="default" size="sm" className="ml-auto h-8 rounded-full" disabled={loading || !place} onClick={() => void load(date, true, days, true)}>换个目的地</Button>
         </div>
         {!place || !report ? <div className={`space-y-3 p-4 ${compact ? "min-h-0 flex-1 overflow-y-auto" : ""}`} role="status">
           <p className="text-sm text-muted-foreground">{loading ? `正在准备 ${days} 天路线，并联网检索相关攻略…` : error || "暂时无法获取今日推荐"}</p>
           {loading ? <div className="h-24 animate-pulse rounded-lg bg-muted/60" /> : <Button size="sm" variant="outline" onClick={() => void load(date, true, days)}>重试</Button>}
         </div> : <>
           <div className={compact ? "min-h-0 flex-1 overflow-y-auto" : ""}>
-          <div className="shrink-0 bg-gradient-to-br from-primary/10 via-background to-muted/40 px-3 py-3">
-            <div className="flex flex-wrap items-center gap-2 text-[0.6875rem] text-muted-foreground"><span>{report.date} · 每天一个目的地</span><span className="rounded-full border bg-background/80 px-2 py-0.5">{report.status === "live" ? "已联网检索" : report.status === "cached" ? "今日检索缓存" : "本地路线参考"}</span></div>
-            <div className="mt-2 flex flex-wrap items-end justify-between gap-2"><div className="min-w-0"><div className="flex items-baseline gap-2"><h3 className="text-2xl font-semibold tracking-tight">{place.name}</h3><span className="text-xs text-muted-foreground">{place.region}</span></div><p className="mt-1 text-sm text-primary">{place.theme}</p></div><span className="rounded-md border bg-background/80 px-2.5 py-1.5 text-xs">{place.days} 天 {place.days - 1} 晚 · {place.budget}</span></div>
+          <div className="shrink-0 travel-cover relative p-5">
+            <div className="flex flex-wrap items-center gap-2 text-[0.6875rem] text-muted-foreground"><span>{report.date} · 国内旅行</span><span className="rounded-full border bg-background/80 px-2 py-0.5">{report.status === "live" ? "已联网检索" : report.status === "cached" ? "今日检索缓存" : "本地路线参考"}</span></div>
+            <div className="mt-2 flex flex-wrap items-end justify-between gap-2"><div className="min-w-0"><div className="flex items-baseline gap-2"><h3 className="text-3xl font-semibold tracking-tight">{place.name}</h3><span className="text-xs text-muted-foreground">{place.region}</span></div><p className="mt-1 text-sm text-primary">{place.theme}</p></div><span className="rounded-md border bg-background/80 px-2.5 py-1.5 text-xs">{place.days} 天 {place.days - 1} 晚 · {place.budget}</span></div>
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{place.intro}</p>
             <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground"><MapPin className="mt-0.5 h-3 w-3 shrink-0" />{place.season}</p>
+            <details className="mt-3 text-xs text-muted-foreground">
+              <summary className="cursor-pointer">推荐依据 · 2026 国庆热门目的地</summary>
+              <p className="mt-2 leading-relaxed">综合城市与景区榜单，穿插本地特色路线，优先切换地区和类型。所有目的地轮过一遍再重复。</p>
+              <div className="mt-2 flex flex-wrap gap-4 text-primary">
+                <PlainButton onClick={() => void openSource("https://www.traveldaily.cn/article/190800/", "美团国庆消费洞察")}>美团榜单 ↗</PlainButton>
+                <PlainButton onClick={() => void openSource("https://www.ctdsb.net/c1722_202610/2873471.html", "飞猪国庆出游快报")}>飞猪快报 ↗</PlainButton>
+                <PlainButton onClick={() => void openSource("https://hot.dzwww.com/w_15MNa", "去哪儿热门景区")}>去哪儿景区 ↗</PlainButton>
+              </div>
+            </details>
           </div>
           {(report.warning || error) && <div role="status" className="shrink-0 border-y border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
             <p>{error || report.warning}</p>
             {!!report.diagnostics?.length && <details className="mt-1"><summary className="cursor-pointer">检索详情</summary><ul className="mt-1 space-y-1">{report.diagnostics.map((detail, index) => <li key={index}>{detail}</li>)}</ul></details>}
-            {report.status === "offline" && <button type="button" className="mt-1 underline underline-offset-2" onClick={() => void openSource(`https://www.so.com/s?q=${encodeURIComponent(`${place.name} ${days}天 旅游攻略`)}`, `${place.name} · 手动搜索攻略`)}>打开搜索页面手动查看 ↗</button>}
+            {report.status === "offline" && <PlainButton type="button" className="mt-1 underline underline-offset-2" onClick={() => void openSource(`https://www.so.com/s?q=${encodeURIComponent(`${place.name} ${days}天 旅游攻略`)}`, `${place.name} · 手动搜索攻略`)}>打开搜索页面手动查看 ↗</PlainButton>}
           </div>}
           <div className={compact ? "p-3" : "p-4"}>
-            <div className="mb-3 flex items-center gap-1.5 text-xs font-medium"><Route className="h-3.5 w-3.5 text-primary" />{place.days} 天完整路线 · 向下滚动查看</div>
+            <div className="mb-3 flex items-center gap-1.5 text-xs font-medium"><Route className="h-3.5 w-3.5 text-primary" />{place.days} 天行程</div>
             <RouteDays place={place} />
             <p className="mt-3 text-[0.625rem] leading-relaxed text-muted-foreground">预算为规划估算，不含往返大交通；住宿按双人分摊，以实际报价为准。</p>
             {!compact && <details className="mt-4 border-t pt-3"><summary className="cursor-pointer text-xs font-medium text-primary">查看完整攻略与来源</summary><div className="mt-4 space-y-5"><Transport place={place} /><Preparation place={place} />{sources}</div></details>}
             {linkError && <p role="alert" className="mt-3 text-xs text-destructive">{linkError}</p>}
           </div>
           </div>
-          {compact && <div className="shrink-0 border-t p-3"><Button className="h-8 w-full gap-1.5 text-xs" variant="outline" onClick={() => setGuideOpen(true)}>查看完整 {place.days} 天攻略与来源<ArrowUpRight className="h-3 w-3" /></Button></div>}
+          {compact && <div className="shrink-0 border-t p-3"><Button className="h-9 w-full gap-1.5 text-xs" variant="outline" onClick={() => setGuideOpen(true)}>查看完整 {place.days} 天攻略与来源<ArrowUpRight className="h-3 w-3" /></Button></div>}
         </>}
       </CardContent>
       {compact && <div role="separator" tabIndex={0} aria-label="调整旅行卡片高度" aria-orientation="horizontal" aria-valuemin={MIN_HEIGHT} aria-valuemax={MAX_HEIGHT} aria-valuenow={cardHeight ?? undefined} aria-valuetext={cardHeight ? `${cardHeight} 像素` : "自动适应窗口"}

@@ -1,10 +1,11 @@
+import { PageHeader } from "@/components/layout/PageHeader";
+import { FieldSelect } from "@/components/ui/select";
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Plus, Trash2, Play, Bot, Pencil } from "lucide-react";
@@ -74,13 +75,13 @@ export default function AgentsPage() {
   }
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-14 items-center justify-between border-b px-6">
+      <PageHeader>
         <div>
           <h1 className="text-lg font-semibold">外部 Agent</h1>
           <p className="text-xs text-muted-foreground">通过命令行调用本地 agent 处理个人事务</p>
         </div>
         <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditing(null); }}>
-          <DialogTrigger asChild>
+          <DialogTrigger>
             <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4" /> 新建 Agent</Button>
           </DialogTrigger>
           <DialogContent>
@@ -92,14 +93,11 @@ export default function AgentsPage() {
             </DialogHeader>
             <div className="space-y-3">
               <Input placeholder="名称（如：Codex CLI）" value={name} onChange={(e) => setName(e.target.value)} />
-              <Select value={kind} onValueChange={(v) => { setKind(v as AgentKind); setModel(""); if (v === "kimi") { setCommand("kimi"); setArgs("--output-format stream-json --prompt {prompt}"); } else if (v === "codex") { setCommand("codex"); setArgs(CODEX_DEFAULT_ARGS); } }}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="codex">Codex</SelectItem>
-                  <SelectItem value="kimi">Kimi Code</SelectItem>
-                  <SelectItem value="custom">自定义</SelectItem>
-                </SelectContent>
-              </Select>
+              <FieldSelect value={kind} onValueChange={(v) => { setKind(v as AgentKind); setModel(""); if (v === "kimi") { setCommand("kimi"); setArgs("--output-format stream-json --prompt {prompt}"); } else if (v === "codex") { setCommand("codex"); setArgs(CODEX_DEFAULT_ARGS); } }} >
+                  <option value="codex">Codex</option>
+                  <option value="kimi">Kimi Code</option>
+                  <option value="custom">自定义</option>
+                </FieldSelect>
               <Input placeholder="可执行命令" value={command} onChange={(e) => setCommand(e.target.value)} />
               {kind !== "custom" && <div className="space-y-1.5"><Input aria-label="Agent 模型" placeholder="模型（选填，例如 gpt-6-luna）" value={model} onChange={(e) => setModel(e.target.value)} /><p className="text-xs text-muted-foreground">留空继承所选 CLI 配置。填写后仅覆盖这个 Agent 的模型；实际可用性取决于登录账号和 CLI 版本。</p></div>}
               <div className="space-y-1.5">
@@ -120,7 +118,7 @@ export default function AgentsPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-      </header>
+      </PageHeader>
       <div className="grid flex-1 grid-cols-1 gap-4 overflow-hidden p-6 lg:grid-cols-2">
         <div className="flex flex-col gap-3 overflow-hidden">
           <h2 className="text-sm font-medium">已配置</h2>
@@ -149,7 +147,7 @@ export default function AgentsPage() {
                   <CardContent className="space-y-2">
                     <div className="rounded-md bg-muted px-2 py-1 font-mono text-xs">{a.command} {a.args.join(" ")}</div>
                     <Dialog>
-                      <DialogTrigger asChild>
+                      <DialogTrigger>
                         <Button size="sm" variant="outline" className="w-full justify-start">
                           <Bot className="h-4 w-4" /> 打开对话（{runs.filter((r) => r.agentId === a.id).length} 条）
                         </Button>

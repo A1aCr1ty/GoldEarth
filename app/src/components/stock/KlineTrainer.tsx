@@ -1,3 +1,5 @@
+import { PlainButton } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight, BarChart3, Check, ChevronRight, CircleHelp, EyeOff, History,
@@ -178,10 +180,10 @@ export function KlineTrainer() {
 
   const historyPanel = (
     <div className="border-t">
-      <button className="flex w-full items-center justify-between px-4 py-3 text-left" onClick={() => setShowHistory(!showHistory)}>
+      <PlainButton className="flex w-full items-center justify-between px-4 py-3 text-left" onClick={() => setShowHistory(!showHistory)}>
         <span className="flex items-center gap-2 text-xs font-semibold"><History className="h-3.5 w-3.5" />训练成绩</span>
         <span className="text-[0.625rem] text-muted-foreground">{history.length} 局 <ChevronRight className={cn("inline h-3 w-3 transition-transform", showHistory && "rotate-90")} /></span>
-      </button>
+      </PlainButton>
       {showHistory && (
         <div className="max-h-64 overflow-y-auto px-4 pb-4">
           <div className="mb-3 grid grid-cols-3 gap-2 rounded-lg bg-muted/50 p-2.5 text-center">
@@ -192,7 +194,7 @@ export function KlineTrainer() {
           {history.length === 0 ? <p className="py-3 text-center text-[0.6875rem] text-muted-foreground">完成一局后，成绩会保存在本机</p> : (
             <div className="space-y-1.5">
               {history.slice(0, 10).map((item) => (
-                <button key={item.id} className="w-full rounded-md border px-2.5 py-2 text-left hover:bg-accent" onClick={() => setReview(item)}>
+                <PlainButton key={item.id} className="w-full rounded-md border px-2.5 py-2 text-left hover:bg-accent" onClick={() => setReview(item)}>
                   <span className="flex items-center justify-between gap-2 text-xs">
                     <span className="truncate">{item.name}</span>
                     <b className="font-mono" style={{ color: colorOf(item.returnPct) }}>{signed(item.returnPct)}</b>
@@ -201,7 +203,7 @@ export function KlineTrainer() {
                     <span>{PERIOD_LABEL[item.period]} · {item.bars} 根 · {item.tradeCount} 笔</span>
                     <span>{new Date(item.finishedAt).toLocaleDateString("zh-CN")}</span>
                   </span>
-                </button>
+                </PlainButton>
               ))}
             </div>
           )}
@@ -256,9 +258,9 @@ export function KlineTrainer() {
               <div className="relative min-h-0 flex-1">
                 <KlineChart candles={visibleTrainingCandles(session)} sub={sub} showBoll={showBoll && session.config.difficulty === "standard"} showBbi={showBbi && session.config.difficulty === "standard"} showMa={session.config.difficulty === "standard"} tradeMarkers={showTrades ? markers : []} costPrice={showTrades && session.shares > 0 ? session.cost / session.shares : undefined} />
                 {session.finishedAt && (
-                  <button onClick={() => setReview(summarizeTraining(session, session.finishedAt))} className="absolute inset-0 flex items-center justify-center bg-background/55 backdrop-blur-[1px]">
+                  <PlainButton onClick={() => setReview(summarizeTraining(session, session.finishedAt))} className="absolute inset-0 flex items-center justify-center bg-background/55 backdrop-blur-[1px]">
                     <span className="flex items-center gap-2 rounded-xl border bg-card px-5 py-3 text-sm font-semibold shadow-xl"><Trophy className="h-4 w-4 text-amber-500" />本局已结束 · 查看复盘</span>
-                  </button>
+                  </PlainButton>
                 )}
               </div>
               <div className="shrink-0 border-t bg-card/50 px-4 py-3">
@@ -271,9 +273,9 @@ export function KlineTrainer() {
                   <Button size="sm" variant={autoPlay ? "secondary" : "default"} onClick={() => session.cursor >= session.end ? finish() : setAutoPlay(!autoPlay)} disabled={!!session.finishedAt}>
                     {autoPlay ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}{autoPlay ? "暂停" : "连续播放"}
                   </Button>
-                  <select aria-label="播放速度" value={speed} onChange={(event) => setSpeed(Number(event.target.value))} className="h-8 rounded-md border bg-background px-2 text-xs">
+                  <FieldSelect aria-label="播放速度" value={speed} onChange={(event) => setSpeed(Number(event.target.value))} className="h-8 rounded-md border bg-background px-2 text-xs">
                     <option value={1200}>0.5×</option><option value={700}>1×</option><option value={300}>2×</option>
-                  </select>
+                  </FieldSelect>
                   <span className="ml-2 hidden text-[0.625rem] text-muted-foreground 2xl:inline">空格 下一根 · B 买入 · S 卖出 · Enter 下单</span>
                 </div>
               </div>
@@ -313,21 +315,21 @@ export function KlineTrainer() {
               </label>
               <label className="mb-3 block text-xs">
                 <span className="mb-1.5 block text-muted-foreground">K 线周期</span>
-                <select value={config.period} onChange={(event) => setConfig({ ...config, period: event.target.value as TrainingConfig["period"] })} className="h-9 w-full rounded-md border bg-background px-3 text-xs">
+                <FieldSelect value={config.period} onChange={(event) => setConfig({ ...config, period: event.target.value as TrainingConfig["period"] })} className="h-9 w-full rounded-md border bg-background px-3 text-xs">
                   <option value="day">日 K · 适合波段训练</option><option value="week">周 K · 适合中期训练</option><option value="month">月 K · 适合长期训练</option>
-                </select>
+                </FieldSelect>
               </label>
               <label className="mb-3 block text-xs">
                 <span className="mb-1.5 block text-muted-foreground">训练时长</span>
-                <select value={config.duration} onChange={(event) => setConfig({ ...config, duration: Number(event.target.value) as TrainingConfig["duration"] })} className="h-9 w-full rounded-md border bg-background px-3 text-xs">
+                <FieldSelect value={config.duration} onChange={(event) => setConfig({ ...config, duration: Number(event.target.value) as TrainingConfig["duration"] })} className="h-9 w-full rounded-md border bg-background px-3 text-xs">
                   <option value={20}>20 根 · 快速练习</option><option value={60}>60 根 · 标准一局</option><option value={120}>120 根 · 完整波段</option><option value={240}>240 根 · 长期考验</option>
-                </select>
+                </FieldSelect>
               </label>
               <div className="mb-4 text-xs">
                 <span className="mb-1.5 block text-muted-foreground">训练难度</span>
                 <div className="grid grid-cols-2 gap-2">
                   {([{ value: "standard", label: "指标辅助" }, { value: "expert", label: "纯 K 线" }] as const).map((item) => (
-                    <button key={item.value} onClick={() => setConfig({ ...config, difficulty: item.value })} className={cn("rounded-lg border px-2 py-2.5 text-xs transition-colors", config.difficulty === item.value ? "border-primary bg-primary/10 font-semibold" : "hover:bg-accent")}>{item.label}</button>
+                    <PlainButton key={item.value} onClick={() => setConfig({ ...config, difficulty: item.value })} className={cn("rounded-lg border px-2 py-2.5 text-xs transition-colors", config.difficulty === item.value ? "border-primary bg-primary/10 font-semibold" : "hover:bg-accent")}>{item.label}</PlainButton>
                   ))}
                 </div>
               </div>
@@ -357,12 +359,12 @@ export function KlineTrainer() {
               </div>
               <div className="border-b p-4">
                 <div className="mb-3 grid grid-cols-2 rounded-lg bg-muted p-1">
-                  <button disabled={!!session.finishedAt} onClick={() => { setSide("buy"); setNotice(""); }} className={cn("rounded-md py-1.5 text-xs font-semibold transition-all", side === "buy" ? "bg-background text-red-500 shadow-sm" : "text-muted-foreground")}>买入 <span className="font-mono text-[0.5625rem]">B</span></button>
-                  <button disabled={!!session.finishedAt} onClick={() => { setSide("sell"); setNotice(""); }} className={cn("rounded-md py-1.5 text-xs font-semibold transition-all", side === "sell" ? "bg-background text-emerald-600 shadow-sm" : "text-muted-foreground")}>卖出 <span className="font-mono text-[0.5625rem]">S</span></button>
+                  <PlainButton disabled={!!session.finishedAt} onClick={() => { setSide("buy"); setNotice(""); }} className={cn("rounded-md py-1.5 text-xs font-semibold transition-all", side === "buy" ? "bg-background text-red-500 shadow-sm" : "text-muted-foreground")}>买入 <span className="font-mono text-[0.5625rem]">B</span></PlainButton>
+                  <PlainButton disabled={!!session.finishedAt} onClick={() => { setSide("sell"); setNotice(""); }} className={cn("rounded-md py-1.5 text-xs font-semibold transition-all", side === "sell" ? "bg-background text-emerald-600 shadow-sm" : "text-muted-foreground")}>卖出 <span className="font-mono text-[0.5625rem]">S</span></PlainButton>
                 </div>
                 <div className="mb-2 flex items-center justify-between text-[0.625rem] text-muted-foreground"><span>{side === "buy" ? "资金使用比例" : "持仓卖出比例"}</span><span>市价 · {fixed(candle!.close)}</span></div>
                 <div className="grid grid-cols-4 gap-1.5">
-                  {RATIOS.map((item) => <button disabled={!!session.finishedAt} key={item.value} onClick={() => setRatio(item.value)} className={cn("rounded-md border py-1.5 text-[0.6875rem]", ratio === item.value ? "border-primary bg-primary/10 font-semibold" : "hover:bg-accent")}>{item.label}</button>)}
+                  {RATIOS.map((item) => <PlainButton disabled={!!session.finishedAt} key={item.value} onClick={() => setRatio(item.value)} className={cn("rounded-md border py-1.5 text-[0.6875rem]", ratio === item.value ? "border-primary bg-primary/10 font-semibold" : "hover:bg-accent")}>{item.label}</PlainButton>)}
                 </div>
                 <div className="my-3 rounded-lg bg-muted/50 px-3 py-2.5 text-[0.625rem] leading-5 text-muted-foreground">
                   <div className="flex justify-between"><span>预计数量</span><span className="font-mono text-foreground">{estimate?.shares.toLocaleString() ?? 0} 股</span></div>

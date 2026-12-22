@@ -1,3 +1,4 @@
+import { FieldInput } from "@/components/ui/fields";
 import { useEffect, useState } from "react";
 import { CloudDownload, Loader2, LogOut, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -92,7 +93,7 @@ export function LedgerSyncDialog({ accountId, onImported }: { accountId: string;
               const entries = groups[group.key] ?? [];
               if (!entries.length) return null;
               return <label key={group.key} className="flex items-center gap-2">
-                <input type="checkbox" checked={!!selected[group.key]} disabled={!!busy} onChange={(e) => setSelected((previous) => {
+                <FieldInput type="checkbox" checked={!!selected[group.key]} disabled={!!busy} onChange={(e) => setSelected((previous) => {
                   const next = { ...previous };
                   if (e.target.checked) next[group.key] = entries[0].id; else delete next[group.key];
                   return next;
@@ -109,7 +110,7 @@ export function LedgerSyncDialog({ accountId, onImported }: { accountId: string;
             <p className="text-xs leading-5 text-muted-foreground">同步会替换当前账户的持仓快照，数量与成本以账本为准；买入和卖出流水会合并去重，已有其他流水保留。可用数量接口不提供，显示为"—"。基金账户暂不支持在线同步，可继续用 Excel 导入。</p>
           </div>}
           {status?.connected && <label className="flex items-start gap-2 rounded-md border bg-muted/20 p-2 text-xs leading-5">
-            <input type="checkbox" className="mt-1" checked={autoSync} disabled={!!busy} onChange={(e) => { setAutoSync(e.target.checked); saveAutoSyncConfig({ enabled: e.target.checked }); }} />
+            <FieldInput type="checkbox" className="mt-1" checked={autoSync} disabled={!!busy} onChange={(e) => { setAutoSync(e.target.checked); saveAutoSyncConfig({ enabled: e.target.checked }); }} />
             <span>每个交易日自动同步一次（09:00 后、开盘前；应用未打开时当天首次打开补同步）。仅同步已手动同步过的账户，法定节假日不做特殊判断。</span>
           </label>}
           {error && <p role="alert" className="whitespace-pre-wrap text-destructive">{error}</p>}

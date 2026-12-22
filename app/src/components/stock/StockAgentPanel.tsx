@@ -1,3 +1,4 @@
+import { FieldSelect } from "@/components/ui/select";
 /**
  * 股票 Agent 分析面板。
  *
@@ -11,7 +12,6 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { useAgents } from "@/store/agents";
 import { useStocks } from "@/store/stocks";
@@ -164,12 +164,9 @@ export function StockAgentPanel() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-8 shrink-0 items-center gap-2 border-b bg-muted/40 px-2.5">
         <span className="text-[0.6875rem] font-semibold text-muted-foreground">Agent 分析</span>
-        <Select value={agentId} onValueChange={(v) => { setAgentId(v); localStorage.setItem(AGENT_KEY, v); }}>
-          <SelectTrigger className="h-6 w-32"><SelectValue placeholder="agent" /></SelectTrigger>
-          <SelectContent>
-            {enabledAgents.map((a) => (<SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>))}
-          </SelectContent>
-        </Select>
+        <FieldSelect value={agentId} onValueChange={(v) => { setAgentId(v); localStorage.setItem(AGENT_KEY, v); }} className="h-6 w-32" placeholder="agent" >
+            {enabledAgents.map((a) => (<option key={a.id} value={a.id}>{a.name}</option>))}
+          </FieldSelect>
         <Button
           size="icon"
           variant="ghost"

@@ -1,3 +1,4 @@
+import { PlainButton } from "@/components/ui/fields";
 import { useMemo, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, Sunrise, Sunset, Umbrella } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -85,7 +86,7 @@ export function CalendarCard({ selected, onSelect, forecast, compact = false }: 
             const day = forecastByDate.get(value);
             const Icon = day ? weatherIcon(day.code) : null;
             return (
-              <button
+              <PlainButton
                 key={value}
                 type="button"
                 onClick={() => onSelect(value)}
@@ -105,7 +106,7 @@ export function CalendarCard({ selected, onSelect, forecast, compact = false }: 
                 ) : (
                   <span className={compact ? "mt-px h-2.5 w-2.5" : "mt-0.5 h-3 w-3"} />
                 )}
-              </button>
+              </PlainButton>
             );
           })}
         </div>

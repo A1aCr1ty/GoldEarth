@@ -1,3 +1,4 @@
+import { DataTable, FieldInput } from "@/components/ui/fields";
 import { useEffect, useMemo, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -174,7 +175,7 @@ export function HoldingValuePanel({ positions, accountId }: { positions: Account
         <p className="text-xs text-muted-foreground">评分数据截至 {asof} · {ageDays > 7 ? "距今超过 7 天，请更新研究结果 · " : ""}{result?.chosen_qualified ? "研究候选" : "仅供诊断，开发期门槛未通过"}</p>
         {result?.latest_market_date && result.latest_market_date > asof && <p className="text-xs text-muted-foreground">{result.latest_market_date} 的行情覆盖较少，评分沿用最近覆盖充分的交易日。</p>}
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+          <DataTable className="w-full text-left text-sm">
             <thead className="text-xs text-muted-foreground"><tr><th className="py-2">持仓</th><th className="py-2 text-right">{isReturnModel ? "预测超额收益" : "模型评分"}</th><th className="py-2 text-right">全样本排名</th></tr></thead>
             <tbody>{rows.map(({ holding, prediction }) => <tr key={holding.code} className="border-t">
               <td className="py-2">{holding.name} <span className="text-xs text-muted-foreground">{holding.code}</span></td>
@@ -183,7 +184,7 @@ export function HoldingValuePanel({ positions, accountId }: { positions: Account
                 : "未覆盖"}</td>
               <td className="py-2 text-right tabular-nums">{prediction ? `${prediction.rank.toLocaleString("zh-CN")} / ${ranks.size.toLocaleString("zh-CN")}` : "—"}</td>
             </tr>)}</tbody>
-          </table>
+          </DataTable>
         </div>
         <p className="text-xs text-muted-foreground">{isReturnModel ? "超额收益以沪深 300 为参照。" : "分数越高，模型对该股票的相对排序越靠前。"} 排名范围为同日有评分的全部股票。评分随最新研究结果更新。</p>
         <details className="text-xs text-muted-foreground"><summary>实验版本</summary><p className="mt-1 break-all">{result?.run_id}</p></details>
@@ -191,7 +192,7 @@ export function HoldingValuePanel({ positions, accountId }: { positions: Account
       <div className="space-y-2">
         <h3 className="text-sm font-medium">逐只持仓分析</h3>
         <label className="flex flex-wrap items-center gap-2 text-xs">单股占股票市值上限（%）
-          <input type="number" min="0.01" max="99.99" step="any" className="w-24 rounded border bg-background px-2 py-1" placeholder="可选"
+          <FieldInput type="number" min="0.01" max="99.99" step="any" className="w-24 rounded border bg-background px-2 py-1" placeholder="可选"
             value={capText} onChange={event => { setCapText(event.target.value); localStorage.setItem(capKey, event.target.value); }} />
         </label>
         {capText && cap === null && <p className="text-xs text-destructive">请输入大于 0 且小于 100 的比例。</p>}

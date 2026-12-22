@@ -1,4 +1,6 @@
+import { PlainButton } from "@/components/ui/fields";
 import { useEffect } from "react";
+import "./workspace.css";
 import { Outlet } from "react-router-dom";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { useUiScale } from "@/lib/uiScale";
@@ -19,6 +21,8 @@ export function AppShell() {
             theme: s.theme,
             accent: s.accent,
             font: s.font,
+            fontZh: s.fontZh,
+            fontEn: s.fontEn,
             fontScale: s.fontScale,
           })
         )
@@ -28,11 +32,12 @@ export function AppShell() {
       });
   }, []);
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+    <div className="workspace flex h-screen w-screen overflow-hidden bg-background text-foreground">
       {/* 侧栏跟着窗口缩，宽度还能拖动、折叠成图标栏，见 Sidebar */}
+      <PlainButton onClick={() => document.getElementById("workspace-content")?.focus()} className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-card focus:p-3">跳到正文</PlainButton>
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <main className="min-h-0 flex-1 overflow-hidden">
+      <main tabIndex={-1} id="workspace-content" className="workspace-content min-h-0 flex-1 overflow-hidden">
         <Outlet />
       </main>
       <MusicPlayer />

@@ -1,3 +1,4 @@
+import { FieldInput, PlainButton } from "@/components/ui/fields";
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Editor } from "@tiptap/core";
@@ -16,8 +17,8 @@ const empty = {undo:false,redo:false};
 
 export function MarkdownEditor({value,onChange,title,onAssist}: Props) {
   const mount = useRef<HTMLDivElement>(null);
-  const editor = useRef<Editor>();
-  const binding = useRef<RichDocument>();
+  const editor = useRef<Editor>(undefined);
+  const binding = useRef<RichDocument>(undefined);
   const [ready,setReady] = useState(false);
   const [attempt,retry] = useState(0);
   const [error,setError] = useState(false);
@@ -383,8 +384,8 @@ export function MarkdownEditor({value,onChange,title,onAssist}: Props) {
     setMenu(popup(event,items,quick));
   }
   function actionButton(item:Action) {
-    return <button key={item.label} title={item.label} aria-label={item.label} onMouseDown={e=>e.preventDefault()}
-      onClick={()=>{setFloating(undefined);item.run?.();}}>{item.icon && <item.icon size={16}/>}</button>;
+    return <PlainButton key={item.label} title={item.label} aria-label={item.label} onMouseDown={e=>e.preventDefault()}
+      onClick={()=>{setFloating(undefined);item.run?.();}}>{item.icon && <item.icon size={16}/>}</PlainButton>;
   }
   useLayoutEffect(() => {
     if (!ed || slash.position === undefined || !mount.current) return;
@@ -438,38 +439,38 @@ export function MarkdownEditor({value,onChange,title,onAssist}: Props) {
     {floating && !menu && createPortal(<div className="arc-popup arc-floating" style={{left:floating.x,top:floating.y}}>
       {quick.slice(0,7).map(actionButton)}
     </div>,document.body)}
-    {image && <button autoFocus aria-label="关闭大图" className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-8" onClick={() => setImage("")}><img className="max-h-[90vh] max-w-full" src={image} alt="放大查看"/></button>}
+    {image && <PlainButton autoFocus aria-label="关闭大图" className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-8" onClick={() => setImage("")}><img className="max-h-[90vh] max-w-full" src={image} alt="放大查看"/></PlainButton>}
     <div className="arc-strip">
-      <button className="arc-icon" title="目录与书签" aria-pressed={outline} onClick={() => setOutline(!outline)}><ListTree size={16}/></button>
+      <PlainButton className="arc-icon" title="目录与书签" aria-pressed={outline} onClick={() => setOutline(!outline)}><ListTree size={16}/></PlainButton>
       <div className="flex-1"/>
-      <button className="arc-icon" aria-pressed={toolbar} title="格式工具栏" onClick={() => setToolbar(!toolbar)}><Wrench size={15}/></button>
-      <button className="arc-icon" title="查找与替换" onClick={() => setFind(!find)}><Search size={15}/></button>
-      <button className="arc-icon" title="页面设置" onClick={e => setMenu(popup(e,settings()))}><Settings2 size={16}/></button>
+      <PlainButton className="arc-icon" aria-pressed={toolbar} title="格式工具栏" onClick={() => setToolbar(!toolbar)}><Wrench size={15}/></PlainButton>
+      <PlainButton className="arc-icon" title="查找与替换" onClick={() => setFind(!find)}><Search size={15}/></PlainButton>
+      <PlainButton className="arc-icon" title="页面设置" onClick={e => setMenu(popup(e,settings()))}><Settings2 size={16}/></PlainButton>
     </div>
-    {notice && <button className="px-4 py-1 text-xs text-muted-foreground" onClick={() => setNotice("")}>{notice} ×</button>}
+    {notice && <PlainButton className="px-4 py-1 text-xs text-muted-foreground" onClick={() => setNotice("")}>{notice} ×</PlainButton>}
     {find && <div className="arc-find">
-      <input autoFocus aria-label="查找内容" value={keyword} onChange={e => setKeyword(e.target.value)} placeholder="查找" onKeyDown={e => { if (e.key === "Enter") findNext(e.shiftKey); }}/>
+      <FieldInput autoFocus aria-label="查找内容" value={keyword} onChange={e => setKeyword(e.target.value)} placeholder="查找" onKeyDown={e => { if (e.key === "Enter") findNext(e.shiftKey); }}/>
       <span>{matches.length} 项</span>
-      <button className="arc-icon" title="上一个" onClick={() => findNext(true)}><ChevronUp size={14}/></button>
-      <button className="arc-icon" title="下一个" onClick={() => findNext()}><ChevronDown size={14}/></button>
-      <input aria-label="替换内容" value={replacement} onChange={e => setReplacement(e.target.value)} placeholder="替换为"/>
-      <button disabled={!matches.length} onClick={()=>replaceMatches(false)}>替换</button>
-      <button disabled={!matches.length} onClick={()=>replaceMatches(true)}>全部替换</button>
-      <button className="arc-icon" title="关闭查找" onClick={()=>setFind(false)}><X size={14}/></button>
+      <PlainButton className="arc-icon" title="上一个" onClick={() => findNext(true)}><ChevronUp size={14}/></PlainButton>
+      <PlainButton className="arc-icon" title="下一个" onClick={() => findNext()}><ChevronDown size={14}/></PlainButton>
+      <FieldInput aria-label="替换内容" value={replacement} onChange={e => setReplacement(e.target.value)} placeholder="替换为"/>
+      <PlainButton disabled={!matches.length} onClick={()=>replaceMatches(false)}>替换</PlainButton>
+      <PlainButton disabled={!matches.length} onClick={()=>replaceMatches(true)}>全部替换</PlainButton>
+      <PlainButton className="arc-icon" title="关闭查找" onClick={()=>setFind(false)}><X size={14}/></PlainButton>
     </div>}
-    {error && <button className="p-2 text-sm text-destructive" onClick={()=>{setError(false);retry(n=>n+1);}}>编辑区加载失败，点击重试</button>}
+    {error && <PlainButton className="p-2 text-sm text-destructive" onClick={()=>{setError(false);retry(n=>n+1);}}>编辑区加载失败，点击重试</PlainButton>}
     {toolbar && <div className="arc-tools" role="group" aria-label="格式工具">
       {[blocks[0],...quick,...blocks.slice(1)].map(actionButton)}
-      <button title="撤销" disabled={!state.undo} onClick={()=>history("undo")}><Undo2 size={16}/></button>
-      <button title="重做" disabled={!state.redo} onClick={()=>history("redo")}><Redo2 size={16}/></button>
+      <PlainButton title="撤销" disabled={!state.undo} onClick={()=>history("undo")}><Undo2 size={16}/></PlainButton>
+      <PlainButton title="重做" disabled={!state.redo} onClick={()=>history("redo")}><Redo2 size={16}/></PlainButton>
     </div>}
     <div className="relative flex min-h-0 flex-1">
       {outline && <nav className="arc-outline" aria-label="章节导航">
-        <div className="arc-label">目录<button className="ml-auto" title="收起目录" onClick={()=>setOutline(false)}><X size={14}/></button></div>
+        <div className="arc-label">目录<PlainButton className="ml-auto" title="收起目录" onClick={()=>setOutline(false)}><X size={14}/></PlainButton></div>
         {!headings.length && <p className="px-3 py-1 text-xs text-muted-foreground">暂无标题</p>}
-        {headings.map(h=><button className="arc-file" key={h.at} style={{paddingLeft:10+(h.depth-1)*12}} onClick={()=>locate(h.at)}><span className="truncate">{h.title}</span></button>)}
+        {headings.map(h=><PlainButton className="arc-file" key={h.at} style={{paddingLeft:10+(h.depth-1)*12}} onClick={()=>locate(h.at)}><span className="truncate">{h.title}</span></PlainButton>)}
         {marks.length>0 && <div className="arc-label">书签</div>}
-        {marks.map(m=><button className="arc-file" key={m.at} onClick={()=>locate(m.at)}><Bookmark size={13}/><span className="truncate">{m.title}</span></button>)}
+        {marks.map(m=><PlainButton className="arc-file" key={m.at} onClick={()=>locate(m.at)}><Bookmark size={13}/><span className="truncate">{m.title}</span></PlainButton>)}
       </nav>}
       <div className="relative min-w-0 flex-1" onMouseLeave={()=>{if(!slash.view) setGutter(undefined);}} onMouseMove={hoverBlock}>
         <article ref={mount} aria-busy={!ready} className="h-full" onContextMenu={bodyMenu}
@@ -482,8 +483,8 @@ export function MarkdownEditor({value,onChange,title,onAssist}: Props) {
             });
           }}/>
         {gutter && <div className="arc-gutter" style={{left:gutter.x,top:gutter.y}} onMouseDown={e=>e.preventDefault()}>
-          <button title="下方插入" onClick={addBlock}><Plus/></button>
-          <button title="段落操作" onClick={e=>{
+          <PlainButton title="下方插入" onClick={addBlock}><Plus/></PlainButton>
+          <PlainButton title="段落操作" onClick={e=>{
             if (!ed) return;
             const pos=gutter.pos, size=ed.state.doc.nodeAt(pos)?.nodeSize || 0;
             setMenu(popup(e,[
@@ -492,7 +493,7 @@ export function MarkdownEditor({value,onChange,title,onAssist}: Props) {
               {label:"复制段落",run:()=>ed.chain().focus().insertContentAt(pos+size,ed.state.doc.nodeAt(pos)!.toJSON()).run()},
               {label:"删除段落",danger:true,run:()=>ed.chain().focus().deleteRange({from:pos,to:pos+size}).run()},
             ]));
-          }}><GripVertical/></button>
+          }}><GripVertical/></PlainButton>
         </div>}
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 
 interface Props {
   children: ReactNode;
@@ -66,12 +66,12 @@ export class ErrorBoundary extends Component<Props, State> {
           {stack ? `\n\n${stack}` : ""}
         </pre>
         <div className="flex gap-2">
-          <Button size="sm" onClick={this.handleReload}>
+          <button type="button" className={buttonVariants({ size: "sm" })} onClick={this.handleReload}>
             重新加载
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => void this.handleCopy()}>
+          </button>
+          <button type="button" className={buttonVariants({ size: "sm", variant: "outline" })} onClick={() => void this.handleCopy()}>
             复制错误详情
-          </Button>
+          </button>
         </div>
       </div>
     );

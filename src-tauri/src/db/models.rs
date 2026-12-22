@@ -263,8 +263,14 @@ pub struct AppSettings {
     pub theme: String,
     /// 主题色 key，取值见 ACCENTS；前端的 ACCENT_PRESETS 是同一份名单
     pub accent: String,
-    /// 字体 key，取值见 FONTS；前端的 FONT_PRESETS 是同一份名单
+    /// 旧版单一字体 key（保留兼容）；新版拆分为 font_zh 与 font_en
     pub font: String,
+    /// 中文字体 key，取值见 ZH_FONTS；留空时由旧 font 推导
+    #[serde(default)]
+    pub font_zh: String,
+    /// 其它（拉丁字母与数字）字体 key，取值见 LATIN_FONTS；留空时由旧 font 推导
+    #[serde(default)]
+    pub font_en: String,
     /// 字号倍数：基准字号 16px 乘它一次，再由窗口缩放乘一次
     pub font_scale: f64,
     /// 生日（YYYY-MM-DD），用来推星座运势。留空表示没填，
@@ -307,14 +313,20 @@ pub const THEME_MODES: [&str; 3] = ["light", "dark", "system"];
 pub const ACCENTS: [&str; 7] = [
     "default", "blue", "violet", "teal", "green", "amber", "rose",
 ];
-/// 字体白名单：和前端 FONT_PRESETS 一一对应
+/// 旧版字体白名单：和早期 FONT_PRESETS 对应，用于迁移兼容
 pub const FONTS: [&str; 5] = ["system", "sans", "serif", "kai", "mono"];
+/// 中文字体白名单：和前端 ZH_FONT_PRESETS 一一对应
+pub const ZH_FONTS: [&str; 13] = ["thepeak", "system", "sans", "dengxian", "serif", "kai", "fangsong", "yshi", "jason2", "muyao", "cef", "cefmono", "yshisc"];
+/// 其它（拉丁字母与数字）字体白名单：和前端 LATIN_FONT_PRESETS 一一对应
+pub const LATIN_FONTS: [&str; 11] = ["excalifont", "system", "sans", "serif", "mono", "yshi", "jason2", "muyao", "cef", "cefmono", "yshisc"];
 /// 字号倍数上下限：再小看不清，再大一屏放不下几行
 pub const MIN_FONT_SCALE: f64 = 0.85;
 pub const MAX_FONT_SCALE: f64 = 1.35;
 pub const DEFAULT_THEME: &str = "system";
 pub const DEFAULT_ACCENT: &str = "default";
 pub const DEFAULT_FONT: &str = "system";
+pub const DEFAULT_ZH_FONT: &str = "thepeak";
+pub const DEFAULT_LATIN_FONT: &str = "excalifont";
 pub const DEFAULT_MINIMAX_LYRICS_MODEL: &str = "MiniMax-M3";
 pub const DEFAULT_ACE_STEP_API_URL: &str = "http://127.0.0.1:8001";
 
@@ -328,6 +340,8 @@ impl Default for AppSettings {
             theme: DEFAULT_THEME.to_string(),
             accent: DEFAULT_ACCENT.to_string(),
             font: DEFAULT_FONT.to_string(),
+            font_zh: DEFAULT_ZH_FONT.to_string(),
+            font_en: DEFAULT_LATIN_FONT.to_string(),
             font_scale: 1.0,
             birth_date: String::new(),
             xueqiu_cookie: String::new(),
@@ -354,6 +368,17 @@ pub fn normalize_font_scale(value: f64) -> f64 {
 /// 白名单校验：不认识的取值一律退回默认值。
 /// settings.json 是纯文本，手改或降级都可能塞进奇怪的值，
 /// 而前端会把它直接写进 CSS 变量，所以这里必须收紧。
+/// 旧版单一字体 key 拆成（中文字体, 其它字体）默认组合，保证老 settings.json 升级后字体观感不变
+fn legacy_font_split(key: &str) -> (&'static str, &'static str) {
+    match key {
+        "kai" => ("kai", "system"),
+        "serif" => ("serif", "serif"),
+        "sans" => ("sans", "sans"),
+        "mono" => ("sans", "mono"),
+        _ => ("system", "system"),
+    }
+}
+
 pub fn normalize_choice(value: &str, allowed: &[&str], fallback: &str) -> String {
     let trimmed = value.trim();
     // 大小写不敏感：手改成 "Dark" 也当合法，存下来的是名单里的标准写法
@@ -425,6 +450,17 @@ impl AppSettings {
         self.theme = normalize_choice(&self.theme, &THEME_MODES, DEFAULT_THEME);
         self.accent = normalize_choice(&self.accent, &ACCENTS, DEFAULT_ACCENT);
         self.font = normalize_choice(&self.font, &FONTS, DEFAULT_FONT);
+        let (default_zh, default_en) = legacy_font_split(&self.font);
+        if !self.font_zh.trim().is_empty() {
+            self.font_zh = normalize_choice(&self.font_zh, &ZH_FONTS, default_zh);
+        } else {
+            self.font_zh = default_zh.to_string();
+        }
+        if !self.font_en.trim().is_empty() {
+            self.font_en = normalize_choice(&self.font_en, &LATIN_FONTS, default_en);
+        } else {
+            self.font_en = default_en.to_string();
+        }
         self.font_scale = normalize_font_scale(self.font_scale);
         self.birth_date = normalize_birth_date(&self.birth_date);
         // Cookie 粘进来常带首尾空白和换行，发请求前统一收拾干净
@@ -469,6 +505,8 @@ pub struct AppSettingsPatch {
     pub theme: Option<String>,
     pub accent: Option<String>,
     pub font: Option<String>,
+    pub font_zh: Option<String>,
+    pub font_en: Option<String>,
     pub font_scale: Option<f64>,
     pub birth_date: Option<String>,
     /// 冲浪页的平台 Cookie：只传要改的那个
@@ -598,6 +636,8 @@ mod tests {
         assert_eq!(fixed.theme, "system");
         assert_eq!(fixed.accent, "default");
         assert_eq!(fixed.font, "system");
+        assert_eq!(fixed.font_zh, "system");
+        assert_eq!(fixed.font_en, "system");
         assert_eq!(fixed.font_scale, 1.35, "越界的字号要收进上限");
 
         // 合法值原样保留（大小写、空格都不算合法）
@@ -620,6 +660,23 @@ mod tests {
         }
         .normalized();
         assert_eq!(spaced.theme, "dark", "前后空格应该被去掉");
+    }
+
+    #[test]
+    fn legacy_font_migrates_to_zh_and_en_and_explicit_fields_win() {
+        let from_kai: AppSettings = serde_json::from_str::<AppSettings>(r#"{"font":"kai"}"#).unwrap().normalized();
+        assert_eq!(from_kai.font_zh, "kai");
+        assert_eq!(from_kai.font_en, "system");
+
+        let from_serif: AppSettings = serde_json::from_str::<AppSettings>(r#"{"font":"serif"}"#).unwrap().normalized();
+        assert_eq!(from_serif.font_zh, "serif");
+        assert_eq!(from_serif.font_en, "serif");
+
+        let explicit = serde_json::from_str::<AppSettings>(
+            r#"{"font":"kai","fontZh":"dengxian","fontEn":"Georgia","fontScale":1.0}"#,
+        ).unwrap().normalized();
+        assert_eq!(explicit.font_zh, "dengxian", "显式 fontZh 优先于旧 font");
+        assert_eq!(explicit.font_en, "system", "不在 LATIN_FONTS 里的值退回默认西文字体");
     }
 
     #[test]

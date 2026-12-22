@@ -4,48 +4,52 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    --background: 165 26% 96%;
+    --foreground: 215 30% 16%;
     --card: 0 0% 100%;
     --card-foreground: 222.2 84% 4.9%;
     --popover: 0 0% 100%;
     --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222.2 47.4% 11.2%;
+    --primary: 173 82% 25%;
     --primary-foreground: 210 40% 98%;
     --secondary: 210 40% 96.1%;
     --secondary-foreground: 222.2 47.4% 11.2%;
     --muted: 210 40% 96.1%;
     --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
+    --accent: 168 34% 93%;
     --accent-foreground: 222.2 47.4% 11.2%;
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 210 40% 98%;
     --border: 214.3 31.8% 91.4%;
     --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-    --radius: 0.5rem;
+    --ring: 173 82% 25%;
+    --surface-raised: 0 0% 100%;
+    --surface-sunken: 168 24% 93%;
+    --radius: 0.75rem;
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
+    --background: 220 34% 8%;
     --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
+    --card: 218 32% 12%;
     --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
+    --popover: 218 32% 12%;
     --popover-foreground: 210 40% 98%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
+    --primary: 166 64% 62%;
+    --primary-foreground: 175 60% 9%;
     --secondary: 217.2 32.6% 17.5%;
     --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
+    --muted: 217.2 32.6% 16%;
     --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
+    --accent: 168 32% 20%;
+    --accent-foreground: 166 64% 78%;
+    --destructive: 0 62.8% 45%;
     --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
+    --border: 217.2 26% 19%;
+    --input: 217.2 26% 19%;
+    --ring: 166 64% 62%;
+    --surface-raised: 218 28% 24%;
+    --surface-sunken: 220 32% 9.5%;
   }
 }
 
@@ -60,5 +64,121 @@
        变量还没有值时退回原来那套系统字体栈 */
     font-family: var(--app-font, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
         "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif);
+    -webkit-font-smoothing: antialiased;
   }
+  ::selection {
+    background: hsl(var(--primary) / 0.22);
+  }
+}
+
+/* Bridge Mantine tokens to the app's theme variables so accent presets, light/dark
+   mode and Tailwind primitives always render from the same palette. Specificity
+   beats MantineProvider's injected :root[data-mantine-color-scheme] block. */
+:root:root {
+  --mantine-color-body: hsl(var(--card));
+  --mantine-color-default: hsl(var(--card));
+  --mantine-color-default-hover: hsl(var(--muted));
+  --mantine-color-default-color: hsl(var(--foreground));
+  --mantine-color-default-border: hsl(var(--border));
+  --mantine-color-text: hsl(var(--foreground));
+  --mantine-color-bright: hsl(var(--foreground));
+  --mantine-color-dimmed: hsl(var(--muted-foreground));
+  --mantine-color-placeholder: hsl(var(--muted-foreground) / 0.65);
+  --mantine-color-anchor: hsl(var(--primary));
+  --mantine-color-error: hsl(var(--destructive));
+  --mantine-primary-color-filled: hsl(var(--primary));
+  --mantine-primary-color-filled-hover: hsl(var(--primary) / 0.88);
+  --mantine-primary-color-contrast: hsl(var(--primary-foreground));
+  --mantine-primary-color-light: hsl(var(--primary) / 0.12);
+  --mantine-primary-color-light-hover: hsl(var(--primary) / 0.18);
+  --mantine-primary-color-light-color: hsl(var(--primary));
+  --mantine-color-teal-light: hsl(var(--primary) / 0.12);
+  --mantine-color-teal-light-hover: hsl(var(--primary) / 0.18);
+  --mantine-color-teal-light-color: hsl(var(--primary));
+}
+
+:root:root[data-mantine-color-scheme="light"] {
+  --mantine-color-gray-0: hsl(var(--muted));
+  --mantine-color-gray-1: hsl(var(--surface-sunken));
+  --mantine-color-gray-2: hsl(var(--muted));
+  --mantine-color-gray-3: hsl(var(--border));
+  --mantine-color-gray-4: hsl(var(--border));
+  --mantine-color-gray-5: hsl(var(--muted-foreground) / 0.65);
+  --mantine-color-gray-7: hsl(var(--muted-foreground));
+}
+
+:root:root[data-mantine-color-scheme="dark"] {
+  --mantine-color-dark-0: hsl(var(--foreground));
+  --mantine-color-dark-1: hsl(var(--muted-foreground));
+  --mantine-color-dark-2: hsl(var(--muted-foreground));
+  --mantine-color-dark-3: hsl(var(--muted-foreground) / 0.65);
+  --mantine-color-dark-4: hsl(var(--border));
+  --mantine-color-dark-5: hsl(var(--surface-raised));
+  --mantine-color-dark-6: hsl(var(--muted));
+  --mantine-color-dark-8: hsl(var(--surface-sunken));
+  --mantine-color-dark-9: hsl(var(--background));
+}
+
+@font-face {
+  font-family: "ThePeakFontPlus";
+  src: url("./assets/fonts/ThePeakFontPlus.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Excalifont";
+  src: url("./assets/fonts/Excalifont-Regular.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "YShi-Written";
+  src: url("./assets/fonts/YShiWritten-Regular.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JasonHandwriting2";
+  src: url("./assets/fonts/JasonHandwriting2.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "MuyaoPleased";
+  src: url("./assets/fonts/MuyaoPleased-Regular.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "CEF-Fonts-CJK";
+  src: url("./assets/fonts/CEFFontsCJK-Regular.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "CEF-Fonts-CJK-Mono";
+  src: url("./assets/fonts/CEFFontsCJKMono-Regular.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "YShi-Written SC";
+  src: url("./assets/fonts/YShiWrittenSC-Regular.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
 }

@@ -1,3 +1,5 @@
+import { PlainButton } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 /**
  * 价格追踪的主体：左边一列盯着的物品，右边选中那件的详情。
  *
@@ -105,7 +107,7 @@ function Row({
 
   return (
     <li>
-      <button
+      <PlainButton
         className={
           "flex w-full items-center gap-2 px-3 py-2 text-left transition-colors " +
           (active ? "bg-accent" : "hover:bg-accent/60")
@@ -199,7 +201,7 @@ function Row({
             <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
           </Button>
         )}
-      </button>
+      </PlainButton>
     </li>
   );
 }
@@ -322,7 +324,7 @@ function Detail({ targetId }: { targetId: string }) {
                   {probe.sources.map(source => (
                     <div key={source.id} className="rounded border border-border/70 p-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <button className="font-medium underline" onClick={() => openSource(source.url)}>{source.name}</button>
+                        <PlainButton className="font-medium underline" onClick={() => openSource(source.url)}>{source.name}</PlainButton>
                         <span>{source.count > 0 ? `${source.count} 条 · ${source.count === 1 ? "挂牌价" : "挂牌中位数"} ¥${fixed(source.median)}${source.count < 3 ? " · 样本较少" : ""}` : "未取得报价"}</span>
                       </div>
                       <p className="mt-1 text-[0.6875rem] text-muted-foreground">{source.message}</p>
@@ -338,13 +340,13 @@ function Detail({ targetId }: { targetId: string }) {
                 <details className="mt-2 text-muted-foreground" open={probe.count > 0 && probe.count < 3 ? true : undefined}>
                   <summary className="cursor-pointer">查看本次 {probe.listings.length} 条商品样本</summary>
                   <div className="my-3 flex flex-wrap gap-2">
-                    <select aria-label="报价排序" className="rounded border bg-background p-1 text-xs" value={sampleSort} onChange={e => setSampleSort(e.target.value)}><option value="default">默认排序</option><option value="asc">价格从低到高</option><option value="desc">价格从高到低</option></select>
+                    <FieldSelect aria-label="报价排序" className="rounded border bg-background p-1 text-xs" value={sampleSort} onChange={e => setSampleSort(e.target.value)}><option value="default">默认排序</option><option value="asc">价格从低到高</option><option value="desc">价格从高到低</option></FieldSelect>
                   </div>
                   <ul className="mt-2 max-h-96 space-y-2 overflow-y-auto">
                     {probe.listings.slice().sort((a, b) => sampleSort === "asc" ? a.price - b.price : sampleSort === "desc" ? b.price - a.price : 0).map((item) => (
                       <li key={item.url} className="flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
-                          <button className="text-left underline hover:text-foreground" onClick={() => openSource(item.url)}>{item.title}</button>
+                          <PlainButton className="text-left underline hover:text-foreground" onClick={() => openSource(item.url)}>{item.title}</PlainButton>
                           <p className="mt-0.5 text-[0.6875rem]">{probe.sources?.find(s => s.id === item.source)?.name || item.source || probe.source}{item.condition && ` · ${item.condition}`}</p>
                         </div>
                         <span className="shrink-0 tabular-nums">{money(item.price, item.currency)}</span>

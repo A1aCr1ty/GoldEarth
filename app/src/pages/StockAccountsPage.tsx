@@ -1,3 +1,5 @@
+import { PageHeader } from "@/components/layout/PageHeader";
+import { DataTable, FieldInput, PlainButton } from "@/components/ui/fields";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ArrowDownToLine, BriefcaseBusiness, CircleHelp, Plus, RefreshCw, Trash2, Wallet } from "lucide-react";
@@ -85,11 +87,11 @@ export default function StockAccountsPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3">
+      <PageHeader>
         <div><h1 className="text-base font-semibold">股票账户</h1><p className="mt-0.5 text-xs text-muted-foreground">按账户查看资产、持仓与盈亏</p></div>
         <div className="flex gap-2">
           <Button size="sm" variant="ghost" disabled={!selected || market.loading} onClick={() => void market.refresh()}><RefreshCw className={`h-3.5 w-3.5 ${market.loading ? "animate-spin" : ""}`} />刷新行情</Button>
-          <input ref={fileRef} type="file" accept=".xlsx,.csv,.txt,.tsv" className="hidden" onChange={(e) => void importFile(e.target.files?.[0])} />
+          <FieldInput ref={fileRef} type="file" accept=".xlsx,.csv,.txt,.tsv" className="hidden" onChange={(e) => void importFile(e.target.files?.[0])} />
           {selected && <LedgerSyncDialog accountId={selected.id} onImported={(positions, transactions, summary) => {
             const current = accountsRef.current.find((a) => a.id === selected.id);
             if (!current) return;
@@ -103,11 +105,11 @@ export default function StockAccountsPage() {
           <Button size="sm" variant="outline" disabled={!selected || importing} onClick={() => fileRef.current?.click()}><RefreshCw className={`h-3.5 w-3.5 ${importing ? "animate-spin" : ""}`} /> {importing ? "正在导入…" : "导入账本文件"}</Button>
           <Button size="sm" disabled={importing} onClick={() => setDialogOpen(true)}><Plus className="h-3.5 w-3.5" /> 添加账户</Button>
         </div>
-      </header>
+      </PageHeader>
       <div className="min-h-0 flex-1 overflow-auto p-5">
         <div className="mx-auto max-w-6xl space-y-4">
           <div className="flex flex-wrap gap-2">
-            {accounts.map((account) => <button key={account.id} disabled={importing} onClick={() => { setSelectedId(account.id); setMessage(""); }} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors disabled:opacity-50 ${selected?.id === account.id ? "border-primary bg-primary/5 text-foreground" : "text-muted-foreground hover:bg-accent"}`}><Wallet className="h-4 w-4" />{account.name}<span className="text-xs text-muted-foreground">{account.number ? `尾号 ${account.number.slice(-4)}` : "未填账号"}</span></button>)}
+            {accounts.map((account) => <PlainButton key={account.id} disabled={importing} onClick={() => { setSelectedId(account.id); setMessage(""); }} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors disabled:opacity-50 ${selected?.id === account.id ? "border-primary bg-primary/5 text-foreground" : "text-muted-foreground hover:bg-accent"}`}><Wallet className="h-4 w-4" />{account.name}<span className="text-xs text-muted-foreground">{account.number ? `尾号 ${account.number.slice(-4)}` : "未填账号"}</span></PlainButton>)}
             {accounts.length === 0 && <p className="py-2 text-sm text-muted-foreground">还没有股票账户，添加账户后可导入对应持仓。</p>}
           </div>
 
@@ -131,7 +133,7 @@ export default function StockAccountsPage() {
             <Card>
               <CardHeader className="flex-row items-center justify-between space-y-0"><div className="min-w-0"><CardTitle>持仓明细</CardTitle><CardDescription className="mt-1 break-all">{selected.sourceFile ? `来源：${selected.sourceFile} · ${selected.sourceSheet}` : "数据来自最近一次导入的账本快照"}</CardDescription></div><span className="shrink-0 text-xs text-muted-foreground">持仓成本 {money(totals.cost)}</span></CardHeader>
               <CardContent className="p-0">
-                {valuedPositions.length ? <div className="overflow-x-auto"><table className="w-full min-w-[720px] text-sm"><thead className="border-y bg-muted/40 text-xs text-muted-foreground"><tr>{["证券", "持仓 / 可用", "成本价", "最新价", "市值", "估算持有盈亏"].map((h) => <th key={h} className="px-4 py-3 text-right first:text-left">{h}</th>)}</tr></thead><tbody>{valuedPositions.map((p) => <tr key={p.code} className="border-b last:border-0"><td className="px-4 py-3"><div className="font-medium">{p.name}</div><div className="mt-0.5 text-xs text-muted-foreground">{p.code}</div></td><td className="px-4 py-3 text-right tabular-nums">{p.quantity.toLocaleString()} / {p.available?.toLocaleString() ?? "—"}</td><td className="px-4 py-3 text-right tabular-nums">{money(p.cost)}</td><td className="px-4 py-3 text-right tabular-nums"><div>{money(p.price)}</div><div className="mt-1 text-[10px] text-muted-foreground">{p.priceSource === "market" ? accountQuoteTime(p.quoteTime) : "导入快照"}</div></td><td className="px-4 py-3 text-right tabular-nums">{money(positionMarketValue(p))}</td><td className={`px-4 py-3 text-right tabular-nums ${profitClass(p.profit)}`}>{money(p.profit)}</td></tr>)}</tbody></table></div> : <div className="flex flex-col items-center px-6 py-14 text-center"><ArrowDownToLine className="mb-3 h-8 w-8 text-muted-foreground/60" /><div className="text-sm font-medium">{selected.syncedAt ? "最近导入的账户当前无持仓" : "导入账户持仓开始查看"}</div><div className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">直接选择同花顺导出的“汇总持仓.xlsx”，无需转换格式。导入会替换当前账户的持仓快照。</div><Button className="mt-4" size="sm" variant="outline" disabled={importing} onClick={() => fileRef.current?.click()}><ArrowDownToLine className="h-3.5 w-3.5" />选择 Excel / CSV 文件</Button></div>}
+                {valuedPositions.length ? <div className="overflow-x-auto"><DataTable className="w-full min-w-[720px] text-sm"><thead className="border-y bg-muted/40 text-xs text-muted-foreground"><tr>{["证券", "持仓 / 可用", "成本价", "最新价", "市值", "估算持有盈亏"].map((h) => <th key={h} className="px-4 py-3 text-right first:text-left">{h}</th>)}</tr></thead><tbody>{valuedPositions.map((p) => <tr key={p.code} className="border-b last:border-0"><td className="px-4 py-3"><div className="font-medium">{p.name}</div><div className="mt-0.5 text-xs text-muted-foreground">{p.code}</div></td><td className="px-4 py-3 text-right tabular-nums">{p.quantity.toLocaleString()} / {p.available?.toLocaleString() ?? "—"}</td><td className="px-4 py-3 text-right tabular-nums">{money(p.cost)}</td><td className="px-4 py-3 text-right tabular-nums"><div>{money(p.price)}</div><div className="mt-1 text-[10px] text-muted-foreground">{p.priceSource === "market" ? accountQuoteTime(p.quoteTime) : "导入快照"}</div></td><td className="px-4 py-3 text-right tabular-nums">{money(positionMarketValue(p))}</td><td className={`px-4 py-3 text-right tabular-nums ${profitClass(p.profit)}`}>{money(p.profit)}</td></tr>)}</tbody></DataTable></div> : <div className="flex flex-col items-center px-6 py-14 text-center"><ArrowDownToLine className="mb-3 h-8 w-8 text-muted-foreground/60" /><div className="text-sm font-medium">{selected.syncedAt ? "最近导入的账户当前无持仓" : "导入账户持仓开始查看"}</div><div className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">直接选择同花顺导出的“汇总持仓.xlsx”，无需转换格式。导入会替换当前账户的持仓快照。</div><Button className="mt-4" size="sm" variant="outline" disabled={importing} onClick={() => fileRef.current?.click()}><ArrowDownToLine className="h-3.5 w-3.5" />选择 Excel / CSV 文件</Button></div>}
               </CardContent>
             </Card>
             <HoldingValuePanel key={selected.id} positions={valuedPositions} accountId={selected.id} />

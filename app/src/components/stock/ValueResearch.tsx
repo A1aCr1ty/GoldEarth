@@ -1,3 +1,5 @@
+import { DataTable, FieldInput } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useEffect, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Button } from '@/components/ui/button';
@@ -55,10 +57,10 @@ export function ValueResearch() {
     <section className="rounded-lg border p-4 space-y-3">
       <h3 className="font-medium">费用覆盖目标</h3>
       <div className="flex flex-wrap gap-3 text-sm">
-        <label>研究本金（元） <input aria-label="研究本金" className={inputClass} type="number" min="1" value={capital} onChange={e => { setCapital(e.target.value); localStorage.setItem('value.capital', e.target.value); }} /></label>
-        <label>每月AI费用（元） <input aria-label="每月AI费用" className={inputClass} type="number" min="0" value={fee} onChange={e => { setFee(e.target.value); localStorage.setItem('value.fee', e.target.value); }} /></label>
-        <label>最大可接受回撤（%） <input aria-label="最大可接受回撤" className={inputClass} type="number" min="0" max="100" value={drawdown} onChange={e => { setDrawdown(e.target.value); localStorage.setItem('value.drawdown', e.target.value); }} /></label>
-        <label>每月数据费用（元） <input aria-label="每月数据费用" className={inputClass} type="number" min="0" value={dataFee} onChange={e => { setDataFee(e.target.value); localStorage.setItem('value.dataFee', e.target.value); }} /></label>
+        <label>研究本金（元） <FieldInput aria-label="研究本金" className={inputClass} type="number" min="1" value={capital} onChange={e => { setCapital(e.target.value); localStorage.setItem('value.capital', e.target.value); }} /></label>
+        <label>每月AI费用（元） <FieldInput aria-label="每月AI费用" className={inputClass} type="number" min="0" value={fee} onChange={e => { setFee(e.target.value); localStorage.setItem('value.fee', e.target.value); }} /></label>
+        <label>最大可接受回撤（%） <FieldInput aria-label="最大可接受回撤" className={inputClass} type="number" min="0" max="100" value={drawdown} onChange={e => { setDrawdown(e.target.value); localStorage.setItem('value.drawdown', e.target.value); }} /></label>
+        <label>每月数据费用（元） <FieldInput aria-label="每月数据费用" className={inputClass} type="number" min="0" value={dataFee} onChange={e => { setDataFee(e.target.value); localStorage.setItem('value.dataFee', e.target.value); }} /></label>
       </div>
       <p className="text-sm">{validBudget ? `仅覆盖AI费用，每年需净赚 ${(Number(fee)*12).toFixed(0)} 元，相当于初始本金的 ${pct(Number(fee)*12/Number(capital))}；交易成本和数据费用另计。` : '填入本金和费用后计算收支平衡门槛。'}</p>
       <p className="text-xs text-muted-foreground">这是费用门槛，不是预测收益。月度盈利不稳定；长期持有期的超额收益不能当作每月现金收入。回撤上限仅记录目标，当前研究模型尚未实现组合风控或真实下单。</p>
@@ -67,9 +69,9 @@ export function ValueResearch() {
     <section className="rounded-lg border p-4 space-y-3">
       <h3 className="font-medium">数据与训练</h3>
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <label>采集规模 <select className={inputClass} value={limit} onChange={e => setLimit(Number(e.target.value))}>{[50,500,1500,6000].map(n => <option key={n} value={n}>{n === 6000 ? '全部沪深股票（最多6000）' : `${n}只`}</option>)}</select></label>
-        <label>持有期 <select className={inputClass} value={horizon} onChange={e => setHorizon(Number(e.target.value))}><option value={63}>约3个月 / 63交易日</option><option value={126}>约6个月 / 126交易日</option><option value={252}>约12个月 / 252交易日</option></select></label>
-        <label>模型 <select className={inputClass} value={mode} onChange={e => setMode(e.target.value)}><option value="technical">技术面基线</option><option value="fused">基本面＋技术面（需历史财报版本）</option></select></label>
+        <label>采集规模 <FieldSelect className={inputClass} value={limit} onChange={e => setLimit(Number(e.target.value))}>{[50,500,1500,6000].map(n => <option key={n} value={n}>{n === 6000 ? '全部沪深股票（最多6000）' : `${n}只`}</option>)}</FieldSelect></label>
+        <label>持有期 <FieldSelect className={inputClass} value={horizon} onChange={e => setHorizon(Number(e.target.value))}><option value={63}>约3个月 / 63交易日</option><option value={126}>约6个月 / 126交易日</option><option value={252}>约12个月 / 252交易日</option></FieldSelect></label>
+        <label>模型 <FieldSelect className={inputClass} value={mode} onChange={e => setMode(e.target.value)}><option value="technical">技术面基线</option><option value="fused">基本面＋技术面（需历史财报版本）</option></FieldSelect></label>
         <Button disabled={working || !isTauri()} onClick={() => void run('collect')}>采集 / 更新数据</Button>
         {resumeLimit !== null && <Button variant="outline" disabled={working || !isTauri()} onClick={() => void run('collect', resumeLimit)}>继续上次采集</Button>}
         <Button variant="outline" disabled={working || !isTauri() || !status?.price_files} onClick={() => void run('financials')}>补充历史财报</Button>
@@ -91,12 +93,12 @@ export function ValueResearch() {
       <h3 className="font-medium">最近候选模型：{result.mode === 'fused' ? '基本面＋技术面' : '技术面基线'} / {result.horizon}交易日</h3>
       <p className="text-sm font-medium">{result.validation.mae < result.validation.zero_baseline_mae && (result.validation.rank_ic ?? -1) > 0 ? '验证集通过误差与排序初筛，仍需独立前瞻验证和可执行组合回测。' : '未通过验证集基线：暂不具备上线依据，保留为研究实验。'}</p>
       <p className="text-xs">{result.created_at} · {result.universe}只股票 · {result.samples}个月度样本 · ONNX最大误差 {result.onnx_max_error.toExponential(2)}</p>
-      <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead><tr><th>区间</th><th>样本 / 月份</th><th>平均绝对误差</th><th>预测零超额基线</th><th>月度排名相关</th><th>前20%持有期超额均值</th></tr></thead><tbody>{(['train','validation','test'] as const).map((key,i) => { const m = result[key]; return <tr key={key} className="border-t"><td className="py-2">{['训练','验证','测试'][i]}<div className="text-xs text-muted-foreground">{m.first}—{m.last}</div></td><td>{m.rows} / {m.months}</td><td>{pct(m.mae)}</td><td>{pct(m.zero_baseline_mae)}</td><td>{m.rank_ic?.toFixed(3) ?? '不足'}</td><td>{pct(m.top_quintile_excess)}</td></tr>; })}</tbody></table></div>
+      <div className="overflow-x-auto"><DataTable className="w-full text-sm text-left"><thead><tr><th>区间</th><th>样本 / 月份</th><th>平均绝对误差</th><th>预测零超额基线</th><th>月度排名相关</th><th>前20%持有期超额均值</th></tr></thead><tbody>{(['train','validation','test'] as const).map((key,i) => { const m = result[key]; return <tr key={key} className="border-t"><td className="py-2">{['训练','验证','测试'][i]}<div className="text-xs text-muted-foreground">{m.first}—{m.last}</div></td><td>{m.rows} / {m.months}</td><td>{pct(m.mae)}</td><td>{pct(m.zero_baseline_mae)}</td><td>{m.rank_ic?.toFixed(3) ?? '不足'}</td><td>{pct(m.top_quintile_excess)}</td></tr>; })}</tbody></DataTable></div>
       <p className="text-xs text-muted-foreground">以上持有期存在重叠，不能相加或年化为组合收益。按时间分组，训练/验证标签结束日严格早于下一区间；仅用验证集选择正则参数。预测目标为相对沪深300的收益差，不是上涨概率。</p>
       {result.warnings.map(w => <p key={w} className="text-xs text-amber-600 dark:text-amber-400">{w}</p>)}
       <details className="text-xs"><summary>模型文件与实验版本</summary><p className="break-all">{result.model_path}</p><p>{result.run_id} · 同目录 result.json 保存特征、数据与代码摘要、参数及评估结果。</p></details>
-      <label className="block text-sm">查看预测 <input className={inputClass} placeholder="输入股票代码" value={query} onChange={e => setQuery(e.target.value)} /></label>
-      <div className="max-h-72 overflow-auto"><table className="w-full text-sm text-left"><thead><tr><th>代码</th><th>数据截至</th><th>持有期预测超额收益（研究值）</th></tr></thead><tbody>{result.predictions.filter(p => p.code.includes(query)).slice(0,100).map(p => <tr key={p.code} className="border-t"><td className="py-1">{p.code}</td><td>{p.asof}</td><td>{pct(p.excess_return)}</td></tr>)}</tbody></table></div>
+      <label className="block text-sm">查看预测 <FieldInput className={inputClass} placeholder="输入股票代码" value={query} onChange={e => setQuery(e.target.value)} /></label>
+      <div className="max-h-72 overflow-auto"><DataTable className="w-full text-sm text-left"><thead><tr><th>代码</th><th>数据截至</th><th>持有期预测超额收益（研究值）</th></tr></thead><tbody>{result.predictions.filter(p => p.code.includes(query)).slice(0,100).map(p => <tr key={p.code} className="border-t"><td className="py-1">{p.code}</td><td>{p.asof}</td><td>{pct(p.excess_return)}</td></tr>)}</tbody></DataTable></div>
     </section>}
     <section className="rounded-lg border p-4 space-y-2"><h3 className="font-medium">研究资料与数据来源</h3><p className="text-xs text-muted-foreground">这些资料用于指标定义与方法核验；尚未建立书籍全文检索或语言模型微调。行情和主要财务指标通过现有腾讯 / 东方财富接口采集，官方披露用于后续核验。</p>{status?.sources.map(s => <div key={s.url} className="text-sm"><a className="underline" href={s.url} target="_blank" rel="noreferrer">{s.title}</a><p className="text-xs text-muted-foreground">{s.use}</p></div>)}</section>
   </div>;

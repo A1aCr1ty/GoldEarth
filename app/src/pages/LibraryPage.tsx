@@ -1,3 +1,6 @@
+import { PageHeader } from "@/components/layout/PageHeader";
+import { PlainButton } from "@/components/ui/fields";
+import { FieldSelect } from "@/components/ui/select";
 import { useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
@@ -17,7 +20,6 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -167,7 +169,7 @@ export default function LibraryPage() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b px-4">
+      <PageHeader>
         <div className="min-w-0">
           <h1 className="text-base font-semibold">知识库</h1>
           <p className="truncate text-[0.6875rem] text-muted-foreground">
@@ -177,7 +179,7 @@ export default function LibraryPage() {
         <Button size="sm" className="shrink-0" onClick={() => setCreating(true)}>
           <Plus className="h-4 w-4" /> 新建分类
         </Button>
-      </header>
+      </PageHeader>
 
       {message && (
         <div className="shrink-0 border-b bg-destructive/10 px-4 py-1.5 text-xs text-destructive">{message}</div>
@@ -215,7 +217,7 @@ export default function LibraryPage() {
                     currentId === c.id ? "bg-accent" : ""
                   }`}
                 >
-                  <button
+                  <PlainButton
                     type="button"
                     className="min-w-0 flex-1 text-left"
                     onClick={() => void select(c.id)}
@@ -228,9 +230,9 @@ export default function LibraryPage() {
                       <span className="shrink-0">{c.fileCount} 份资料</span>
                       <span className="truncate">· {bound || "未绑 agent"}</span>
                     </span>
-                  </button>
+                  </PlainButton>
                   <span className="flex shrink-0 items-center gap-0.5">
-                    <button
+                    <PlainButton
                       type="button"
                       className="rounded p-1 text-muted-foreground/70 transition-colors hover:bg-background hover:text-foreground"
                       onClick={() => setEditing(c)}
@@ -238,8 +240,8 @@ export default function LibraryPage() {
                       title="编辑"
                     >
                       <Pencil className="h-3 w-3" />
-                    </button>
-                    <button
+                    </PlainButton>
+                    <PlainButton
                       type="button"
                       className="rounded p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive"
                       onClick={() => void handleDeleteCategory(c)}
@@ -247,7 +249,7 @@ export default function LibraryPage() {
                       title="删除分类（连同资料）"
                     >
                       <Trash2 className="h-3 w-3" />
-                    </button>
+                    </PlainButton>
                   </span>
                 </div>
               );
@@ -305,7 +307,7 @@ export default function LibraryPage() {
                     ) : (
                       <ImageIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     )}
-                    <button
+                    <PlainButton
                       type="button"
                       className="min-w-0 flex-1 text-left"
                       onClick={() => void handlePreview(f)}
@@ -315,9 +317,9 @@ export default function LibraryPage() {
                       <span className="block truncate text-[0.625rem] text-muted-foreground">
                         {humanSize(f.size)} · {shortTime(f.modified)}
                       </span>
-                    </button>
+                    </PlainButton>
                     {f.ext && <Badge variant="secondary" className="shrink-0 text-[0.625rem]">{f.ext}</Badge>}
-                    <button
+                    <PlainButton
                       type="button"
                       disabled={busy}
                       className="flex shrink-0 items-center gap-1 rounded p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground disabled:opacity-50"
@@ -326,8 +328,8 @@ export default function LibraryPage() {
                       title="移出知识库，保留文件"
                     >
                       <FolderOutput className="h-3 w-3" /> 移出并保留
-                    </button>
-                    <button
+                    </PlainButton>
+                    <PlainButton
                       type="button"
                       disabled={busy}
                       className="shrink-0 rounded p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive"
@@ -336,7 +338,7 @@ export default function LibraryPage() {
                       title="删除文件（从磁盘删除）"
                     >
                       <Trash2 className="h-3 w-3" />
-                    </button>
+                    </PlainButton>
                   </div>
                 ))}
               </ScrollArea>
@@ -472,17 +474,14 @@ function CategoryDialog({
           </div>
           <div className="space-y-1.5">
             <Label>绑定 agent</Label>
-            <Select value={agentId} onValueChange={setAgentId}>
-              <SelectTrigger><SelectValue placeholder="选择一个 agent" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NO_AGENT}>暂不绑定</SelectItem>
+            <FieldSelect value={agentId} onValueChange={setAgentId} placeholder="选择一个 agent" >
+                <option value={NO_AGENT}>暂不绑定</option>
                 {agents.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
+                  <option key={a.id} value={a.id}>
                     {a.name}{a.enabled ? "" : "（已停用）"}
-                  </SelectItem>
+                  </option>
                 ))}
-              </SelectContent>
-            </Select>
+              </FieldSelect>
             {agents.length === 0 && (
               <p className="text-[0.6875rem] text-muted-foreground">
                 还没有配置 agent，可以先建分类，之后在 Agent 页添加再回来绑定。
