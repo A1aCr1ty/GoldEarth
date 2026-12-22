@@ -99,7 +99,7 @@ iOS 版由两部分组成：独立的 iPhone 触屏界面（底部标签栏、�
 ### 局域网测试（Safari / 添加到主屏幕）
 
 1. 桌面 GoldEarth 保持运行，并在仓库根目录执行 `npm run ios:bridge`（或 `python scripts/ios_bridge.py`），默认监听 `0.0.0.0:17890`。
-2. 手机与电脑连同一 Wi-Fi，打开终端打印的 `http://电脑IP:17890/?token=...` 地址（令牌保存在本机 `.runlogs/ios-bridge-token.json`，请勿公开分享），或在 Safari 分享菜单选择「添加到主屏幕」。Windows 公用网络需放行 `python.exe` 入站或 TCP 17890。
+2. 手机与电脑连同一 Wi-Fi，Safari 直接打开 `http://电脑IP:17890`，输入终端/`.runlogs/ios-bridge.json` 里的 6 位配对码即可连接；也可直接打开扫码得到的 `?token=...` 完整地址（令牌保存在 `.runlogs/ios-bridge-token.json`，请勿公开分享）。连上后在 Safari 分享菜单选择「添加到主屏幕」即可当 App 用。Windows 公用网络需放行 `python.exe` 入站或 TCP 17890。
 3. 桌面窗口内 `AppShell` 会自动连接 `http://127.0.0.1:17890` 桥接宿主，执行真实 Tauri 命令并转发 `listen` 流式事件。浏览器强制预览手机布局可用 `?layout=mobile`，切回桌面可用 `?layout=desktop`。
 
 ### 原生 IPA 构建与侧载

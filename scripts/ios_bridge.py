@@ -487,7 +487,14 @@ class BridgeHandler(BaseHTTPRequestHandler):
         if rel == "" or not Path(rel).suffix:
             rel = "index.html"
         candidate = (self.state.dist_dir / rel).resolve()
-        if not candidate.is_relative_to(self.state.dist_dir) or not candidate.is_file():
+        if rel == "bridge-client.js":
+            public_script = (self.state.dist_dir.parent / "public" / "bridge-client.js").resolve()
+            if public_script.is_file():
+                candidate = public_script
+        if rel != "bridge-client.js" and not candidate.is_relative_to(self.state.dist_dir):
+            self.send_json(404, {"ok": False, "error": "静态资源不存在"})
+            return
+        if not candidate.is_file():
             self.send_json(404, {"ok": False, "error": "静态资源不存在"})
             return
         if candidate.name == "index.html":

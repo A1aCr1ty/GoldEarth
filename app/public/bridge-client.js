@@ -220,7 +220,62 @@
     emitStatus();
   }
 
-  connectEvents();
-  void refreshHealth();
-  window.setInterval(refreshHealth, 30000);
+  function mountPairCard() {
+    if (typeof document === "undefined") return;
+    const render = () => {
+      if (document.getElementById("goldearth-pair-overlay")) return;
+      const style = document.createElement("style");
+      style.textContent = `
+        .ge-pair-overlay{position:fixed;inset:0;z-index:999999;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(15,23,42,.42);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
+        .ge-pair-card{width:100%;max-width:360px;border-radius:24px;background:#fff;color:#111827;padding:26px 22px 22px;box-shadow:0 24px 64px rgba(15,23,42,.24);box-sizing:border-box}
+        .ge-pair-badge{display:inline-flex;padding:4px 10px;border-radius:999px;background:#eef2ff;color:#4f46e5;font-size:12px;font-weight:600}
+        .ge-pair-card h1{font-size:22px;margin:14px 0 8px;line-height:1.25}
+        .ge-pair-card p{font-size:14px;line-height:1.6;color:#6b7280;margin:0 0 18px}
+        .ge-pair-card input{width:100%;box-sizing:border-box;border:1px solid #d1d5db;border-radius:14px;padding:14px;font-size:24px;letter-spacing:8px;text-align:center;outline:none;font-variant-numeric:tabular-nums}
+        .ge-pair-card input:focus{border-color:#4f46e5;box-shadow:0 0 0 4px rgba(79,70,229,.14)}
+        .ge-pair-card button{width:100%;margin-top:14px;border:0;border-radius:14px;background:#4f46e5;color:#fff;padding:14px;font-size:16px;font-weight:600}
+        .ge-pair-card button:disabled{opacity:.55}
+        .ge-pair-err{min-height:20px;margin-top:10px;color:#dc2626;font-size:13px;text-align:center}
+        .ge-pair-server{margin-top:12px;text-align:center;color:#9ca3af;font-size:11px;word-break:break-all}
+        @media (prefers-color-scheme: dark){.ge-pair-card{background:#1c1d24;color:#f4f4f5}.ge-pair-card p{color:#a1a1aa}.ge-pair-card input{background:#121319;border-color:#343540;color:#fff}}
+      `;
+      document.head.appendChild(style);
+      const wrap = document.createElement("div");
+      wrap.id = "goldearth-pair-overlay";
+      wrap.className = "ge-pair-overlay";
+      wrap.innerHTML = `<form class="ge-pair-card"><span class="ge-pair-badge">GoldEarth iOS</span><h1>连接电脑上的 GoldEarth</h1><p>输入电脑桥接服务显示的 6 位配对码。连接后笔记、行情和 Agent 都直接使用电脑端的数据。</p><input class="ge-pair-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="6 位配对码" /><button type="submit">连接</button><div class="ge-pair-err" role="alert"></div><div class="ge-pair-server"></div></form>`;
+      document.body.appendChild(wrap);
+      const form = wrap.querySelector("form");
+      const input = wrap.querySelector(".ge-pair-code");
+      const button = wrap.querySelector("button");
+      const err = wrap.querySelector(".ge-pair-err");
+      wrap.querySelector(".ge-pair-server").textContent = bridgeState.baseUrl;
+      window.setTimeout(() => input.focus(), 120);
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const code = input.value.replace(/\D/g, "").slice(0, 6);
+        if (code.length !== 6) { err.textContent = "请输入完整的 6 位数字配对码"; return; }
+        button.disabled = true;
+        button.textContent = "正在配对…";
+        err.textContent = "";
+        try {
+          await bridgeState.pair(bridgeState.baseUrl, code);
+        } catch (e) {
+          err.textContent = e && e.message ? e.message : String(e);
+          button.disabled = false;
+          button.textContent = "连接";
+        }
+      });
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", render, { once: true });
+    else render();
+  }
+
+  if (token) {
+    connectEvents();
+    void refreshHealth();
+    window.setInterval(refreshHealth, 30000);
+  } else {
+    mountPairCard();
+  }
 })();
