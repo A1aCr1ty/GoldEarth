@@ -11,6 +11,7 @@ import os
 import queue
 import secrets
 import socket
+import socketserver
 import threading
 import time
 import uuid
@@ -569,8 +570,15 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
 
+class BridgeHTTPServer(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "localhost"
+        self.server_port = self.server_address[1]
+
+
 def make_server(host: str, port: int, state: BridgeState, quiet: bool = False) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((host, port), BridgeHandler)
+    server = BridgeHTTPServer((host, port), BridgeHandler)
     server.daemon_threads = True
     server.bridge_state = state  # type: ignore[attr-defined]
     server.quiet = quiet  # type: ignore[attr-defined]

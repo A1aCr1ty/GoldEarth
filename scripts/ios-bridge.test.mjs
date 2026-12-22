@@ -120,6 +120,31 @@ function openSse(base, urlPath) {
   });
 }
 
+test('bridge server_bind never performs reverse DNS via getfqdn', async () => {
+  const code = `
+import socket, sys
+sys.path.insert(0, ${JSON.stringify(path.join(root, 'scripts'))})
+import ios_bridge
+socket.getfqdn = lambda *a, **k: (_ for _ in ()).throw(AssertionError('getfqdn called'))
+from pathlib import Path
+s = ios_bridge.BridgeState(Path('${(os.tmpdir() + '/ge-fqdn-test').replace(/\\/g, '/')}/dist'), Path('${(os.tmpdir() + '/ge-fqdn-state').replace(/\\/g, '/')}/st'))
+srv = ios_bridge.make_server('127.0.0.1', 0, s, True)
+print('ok', srv.server_address[1])
+srv.server_close()
+`;
+  const py = process.env.PYTHON || 'python';
+  const r = await new Promise((resolve, reject) => {
+    const p = spawn(py, ['-c', code], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    p.stdout.on('data', c => out += c);
+    p.stderr.on('data', c => err += c);
+    p.on('error', reject);
+    p.on('exit', code => resolve({ code, out, err }));
+  });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^ok \d+/m);
+});
+
 test('iOS bridge authenticates clients, routes commands and forwards filtered events', { timeout: 20000 }, async () => {
   const srv = await startServer();
   const { info, base, child } = srv;
