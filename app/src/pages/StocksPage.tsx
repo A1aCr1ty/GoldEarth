@@ -1,6 +1,6 @@
 import { PageHeader } from "@/components/layout/PageHeader";
 import { PlainButton } from "@/components/ui/fields";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -46,6 +46,17 @@ export default function StocksPage() {
   const [rankKind, setRankKind] = useState<RankKind>("gainers");
   const [rightTab, setRightTab] = useState<"market" | "agent" | "quant">("market");
   const [showBbi, setShowBbi] = useState(false);
+  const marketBodyRef = useRef<HTMLDivElement>(null);
+  const [mobilePane, setMobilePane] = useState(1);
+  const selectMobilePane = (index: number) => {
+    setMobilePane(index);
+    const el = marketBodyRef.current;
+    if (el) el.scrollTo({ left: el.clientWidth * index, behavior: "smooth" });
+  };
+  const selectStock = (code: string) => {
+    s.setCurrent(code);
+    if (document.documentElement.classList.contains("ios-mobile")) selectMobilePane(1);
+  };
 
   useEffect(() => {
     void s.refreshAll();
@@ -72,7 +83,7 @@ export default function StocksPage() {
   const ranks = s.rankings[rankKind] ?? [];
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="stock-page flex h-full flex-col overflow-hidden">
       <PageHeader>
         <div className="min-w-0">
           <h1 className="text-base font-semibold">股票看板</h1>
@@ -134,15 +145,20 @@ export default function StocksPage() {
       <IndexTicker indices={s.indices} />
       <StatusBar error={s.error} loading={s.loading} onRefresh={() => void s.refreshAll()} />
 
-      <div className="flex min-h-0 flex-1">
+      <div className="stock-pane-switcher" role="group" aria-label="股票面板切换">
+        {["自选 · 榜单", "K线行情", "盘口 · 分析"].map((label, index) => (
+          <PlainButton key={label} type="button" onClick={() => selectMobilePane(index)} className={`stock-pane-btn ${mobilePane === index ? "is-active" : ""}`}>{label}</PlainButton>
+        ))}
+      </div>
+      <div ref={marketBodyRef} className="stock-market-body flex min-h-0 flex-1">
         {/* 左列：自选股 + 榜单 */}
-        <aside className="flex min-h-0 w-[clamp(12rem,23%,18rem)] shrink-0 flex-col overflow-hidden border-r bg-card/30">
+        <aside className="stock-left-panel flex min-h-0 w-[clamp(12rem,23%,18rem)] shrink-0 flex-col overflow-hidden border-r bg-card/30">
           <div className="min-h-0 flex-[3] overflow-hidden border-b">
             <WatchList
               items={s.watchlist}
               quotes={s.quotes}
               current={s.current}
-              onSelect={(c) => s.setCurrent(c)}
+              onSelect={selectStock}
               onRemove={(c) => void s.removeWatch(c)}
               toolbar={<StockSearch items={s.watchlist} onAdd={async (stock) => {
                 const added = await s.addWatch(stock.code, stock.name);
@@ -164,13 +180,13 @@ export default function StocksPage() {
               </Tabs>
             </PanelTitle>
             <div className="min-h-0 flex-1 overflow-y-auto">
-              <RankBoard items={ranks} onSelect={(c) => s.setCurrent(c)} />
+              <RankBoard items={ranks} onSelect={selectStock} />
             </div>
           </div>
         </aside>
 
         {/* 中列：头部 + 图表 */}
-        <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <section className="stock-center-panel flex min-w-0 flex-1 flex-col overflow-hidden">
           <StockHeader quote={s.detail} />
           <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border/80 px-3 py-2">
             <div className="flex shrink-0 items-center gap-0.5 rounded-lg bg-sunken p-0.5">
@@ -247,7 +263,7 @@ export default function StocksPage() {
         </section>
 
         {/* 右栏：行情面板 / Agent 分析 两个 tab 切换 */}
-        <aside className="flex w-[clamp(11rem,28%,20rem)] shrink-0 flex-col border-l">
+        <aside className="stock-right-panel flex w-[clamp(11rem,28%,20rem)] shrink-0 flex-col border-l">
           <div className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b bg-muted/40 px-1.5">
             <TabButton active={rightTab === "market"} onClick={() => setRightTab("market")}>
               盘口 · 指标

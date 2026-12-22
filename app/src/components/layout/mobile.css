@@ -1,0 +1,327 @@
+html.ios-mobile {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+html.ios-mobile body {
+  overscroll-behavior-x: none;
+  -webkit-tap-highlight-color: transparent;
+}
+html.ios-mobile input:not([type="checkbox"]):not([type="range"]):not([type="radio"]),
+html.ios-mobile select,
+html.ios-mobile textarea {
+  font-size: max(16px, 1rem);
+}
+html.ios-mobile [role="dialog"] {
+  max-width: calc(100vw - 1.5rem) !important;
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2rem) !important;
+  overflow-y: auto;
+}
+
+.ios-shell {
+  height: 100dvh !important;
+  width: 100% !important;
+  max-width: 100vw;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  -webkit-touch-callout: default;
+}
+.ios-shell .workspace-content {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden !important;
+  position: relative;
+}
+.ios-shell .workspace-content > div {
+  max-width: 100%;
+}
+
+.ios-topbar {
+  flex-shrink: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+  border-bottom: 0.5px solid hsl(var(--border) / .85);
+  background: hsl(var(--card) / .92);
+  backdrop-filter: saturate(160%) blur(20px);
+  -webkit-backdrop-filter: saturate(160%) blur(20px);
+  z-index: 50;
+}
+.ios-topbar-inner {
+  height: 3.25rem;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: 0 .625rem;
+}
+.ios-brand-mark {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-left: .375rem;
+  border-radius: .5rem;
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  font-size: .875rem;
+  font-weight: 700;
+}
+.ios-back-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  min-height: 2.75rem;
+  margin-left: -.5rem;
+  padding: 0 .5rem 0 .125rem;
+  color: hsl(var(--primary));
+  font-size: .9375rem;
+}
+.ios-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.5rem;
+  min-height: 2.75rem;
+  border-radius: .75rem;
+  color: hsl(var(--primary));
+}
+.ios-icon-button:active, .ios-tab:active, .ios-list-row:active {
+  background: hsl(var(--muted));
+}
+
+.ios-tabbar {
+  flex-shrink: 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-top: 0.5px solid hsl(var(--border) / .9);
+  background: hsl(var(--card) / .94);
+  backdrop-filter: saturate(160%) blur(20px);
+  -webkit-backdrop-filter: saturate(160%) blur(20px);
+  z-index: 50;
+}
+.ios-tabbar-inner {
+  height: 3.375rem;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.ios-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .125rem;
+  min-height: 3.375rem;
+  border-radius: 0;
+  color: hsl(var(--muted-foreground));
+  font-size: .6875rem;
+  line-height: 1rem;
+}
+.ios-tab.is-active {
+  color: hsl(var(--primary));
+}
+
+.ios-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgb(0 0 0 / .36);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+.ios-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: min(88dvh, 54rem);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-radius: 1.5rem 1.5rem 0 0;
+  background: hsl(var(--card));
+  color: hsl(var(--card-foreground));
+  box-shadow: 0 -12px 40px rgb(0 0 0 / .18);
+  overflow: hidden;
+}
+.ios-sheet-handle {
+  width: 2.25rem;
+  height: .25rem;
+  margin: .5rem auto .375rem;
+  border-radius: 999px;
+  background: hsl(var(--muted-foreground) / .3);
+}
+.ios-sheet-scroll {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: .5rem .875rem 1rem;
+  -webkit-overflow-scrolling: touch;
+}
+.ios-search-input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 16px;
+  line-height: 1.5rem;
+}
+.ios-group-title {
+  padding: 0 .75rem .375rem;
+  color: hsl(var(--muted-foreground));
+  font-size: .75rem;
+  font-weight: 600;
+}
+.ios-list-group {
+  overflow: hidden;
+  border-radius: 1rem;
+  background: hsl(var(--muted) / .45);
+}
+.ios-list-row {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: .625rem .875rem;
+  border-bottom: .5px solid hsl(var(--border) / .8);
+  border-radius: 0;
+  font-size: .9375rem;
+  text-align: left;
+}
+.ios-list-row:last-child { border-bottom: 0; }
+.ios-list-row.is-current { color: hsl(var(--primary)); background: hsl(var(--primary) / .08); }
+.ios-row-icon {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  border-radius: .625rem;
+  background: hsl(var(--primary) / .1);
+  color: hsl(var(--primary));
+}
+.ios-small-button {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-height: 2.25rem;
+  padding: 0 .625rem;
+  border-radius: .625rem;
+  background: hsl(var(--background));
+  font-size: .75rem;
+  font-weight: 500;
+}
+.ios-form-input { font-size: 16px !important; }
+
+.ios-shell .page-header {
+  min-height: 0;
+  padding: .625rem .75rem;
+  gap: .5rem;
+}
+.ios-shell .page-header > * { max-width: 100%; }
+.ios-shell .page-header h1 { font-size: 1rem; }
+.ios-shell .page-header p { display: none; }
+.ios-shell .dashboard {
+  padding: .75rem;
+  gap: .75rem;
+}
+.ios-shell .dashboard > div:last-child {
+  height: auto !important;
+  min-height: 28rem;
+}
+
+.ios-shell .music-player {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 3.5rem;
+  padding: .375rem .625rem;
+}
+.ios-shell .music-player .music-mini-cover { width: 2rem; height: 2rem; }
+.ios-shell .music-player .music-now { flex: 1; min-width: 0; }
+.ios-shell .music-player .music-now > button,
+.ios-shell .music-player .music-mode-text,
+.ios-shell .music-player .music-progress,
+.ios-shell .music-player .music-volume { display: none; }
+.ios-shell .music-player .music-controls { flex-shrink: 0; }
+.ios-shell .music-player .music-transport { gap: .25rem; }
+
+.stock-pane-switcher { display: none; }
+.ios-shell .stock-pane-switcher {
+  display: flex;
+  flex-shrink: 0;
+  gap: .25rem;
+  padding: .375rem .75rem;
+  border-bottom: .5px solid hsl(var(--border));
+  background: hsl(var(--card));
+}
+.stock-pane-btn {
+  flex: 1;
+  min-height: 2.125rem;
+  border-radius: .5rem;
+  font-size: .8125rem;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+}
+.stock-pane-btn.is-active {
+  background: hsl(var(--primary) / .12);
+  color: hsl(var(--primary));
+}
+.ios-shell .stock-market-body {
+  display: flex !important;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.ios-shell .stock-market-body::-webkit-scrollbar { display: none; }
+.ios-shell .stock-market-body > .stock-left-panel {
+  flex: 0 0 min(84vw, 21rem) !important;
+  width: min(84vw, 21rem) !important;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+.ios-shell .stock-market-body > .stock-center-panel {
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  min-width: 0;
+  min-height: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  border-left: 0;
+}
+.ios-shell .stock-market-body > .stock-right-panel {
+  flex: 0 0 min(88vw, 23rem) !important;
+  width: min(88vw, 23rem) !important;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  border-left: 0;
+}
+
+.ios-shell .notes-workspace {
+  position: relative;
+  padding: 0;
+  gap: 0;
+}
+.ios-shell .notes-workspace > aside.arc-sidebar {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  width: 100% !important;
+  max-width: none;
+  padding: .5rem .625rem;
+  background: hsl(var(--background));
+}
+.ios-shell .notes-workspace > aside:not(.arc-sidebar) {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  width: 100% !important;
+  background: hsl(var(--background));
+}
+.ios-shell .notes-workspace .arc-resize { display: none; }
+.ios-shell .notes-workspace .arc-file { min-height: 2.5rem; font-size: .875rem; }
+.ios-shell .notes-workspace .arc-icon { width: 2.25rem; height: 2.25rem; }
+.ios-shell .notes-workspace .arc-search kbd { display: none; }

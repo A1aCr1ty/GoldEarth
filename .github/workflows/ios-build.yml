@@ -1,0 +1,102 @@
+name: Build iOS App (unsigned IPA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      bridge_host:
+        description: 'Optional default bridge URL for first launch, e.g. http://192.168.1.20:17890'
+        required: false
+        type: string
+        default: ''
+  push:
+    branches:
+      - feat/ios-app
+    paths:
+      - 'ios/**'
+      - 'app/**'
+      - 'scripts/ios_bridge.py'
+      - 'scripts/ios-bridge.test.mjs'
+      - '.github/workflows/ios-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '11.23.0'
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Run mobile bridge and platform tests
+        run: |
+          node --test app/tests/mobile.test.cjs scripts/ios-bridge.test.mjs
+          python3 -m py_compile scripts/ios_bridge.py
+
+      - name: Build web bundle
+        run: pnpm --dir app build
+
+      - name: Generate Xcode project
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          cd ios && xcodegen generate
+
+      - name: Build unsigned iOS device app
+        run: |
+          BRIDGE_HOST="${{ (github.event_name == 'workflow_dispatch' && inputs.bridge_host) || vars.IOS_DEFAULT_BRIDGE_HOST || '' }}"
+          xcodebuild \
+            -project ios/GoldEarth.xcodeproj \
+            -scheme GoldEarth \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM="" \
+            DEFAULT_BRIDGE_HOST="$BRIDGE_HOST" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="ios/build/Build/Products/Release-iphoneos/GoldEarth.app"
+          test -d "$APP_PATH"
+          plutil -lint "$APP_PATH/Info.plist"
+          lipo -info "$APP_PATH/GoldEarth"
+          mkdir -p ios/release/Payload
+          cp -R "$APP_PATH" ios/release/Payload/
+          (cd ios/release && zip -qry GoldEarth-unsigned.ipa Payload)
+          shasum -a 256 ios/release/GoldEarth-unsigned.ipa | tee ios/release/SHA256SUMS.txt
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoldEarth-iOS-unsigned
+          path: |
+            ios/release/GoldEarth-unsigned.ipa
+            ios/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

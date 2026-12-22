@@ -116,13 +116,13 @@ export function useUiScaleValue(): number {
 }
 
 /** 挂在应用根部：量一次窗口，之后跟着 resize 走（按帧节流） */
-export function useUiScale(): void {
+export function useUiScale(fixedScale?: number): void {
   useEffect(() => {
     if (typeof window === "undefined") return;
     let frame = 0;
     const sync = () => {
       frame = 0;
-      applyUiScale(computeUiScale(window.innerWidth, window.innerHeight));
+      applyUiScale(fixedScale ?? computeUiScale(window.innerWidth, window.innerHeight));
     };
     const schedule = () => {
       if (frame === 0) frame = window.requestAnimationFrame(sync);
@@ -133,5 +133,5 @@ export function useUiScale(): void {
       window.removeEventListener("resize", schedule);
       if (frame !== 0) window.cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [fixedScale]);
 }

@@ -310,6 +310,7 @@ export default function NotesPage() {
   }, [handleSave, external]);
   async function handleSelect(id: string) {
     if (id !== currentId && await handleSave()) select(id);
+    if (document.documentElement.classList.contains("ios-mobile")) setCollapsed(true);
   }
   /** 丢弃本地改动，重新读取磁盘上的最新内容 */
   async function handleReload() {
@@ -344,7 +345,7 @@ export default function NotesPage() {
     return "在此输入纯文本…";
   }, [format]);
   return (
-    <div className="arc-workspace flex h-full" onKeyDown={event => {
+    <div className="arc-workspace notes-workspace flex h-full" onKeyDown={event => {
       if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
         if (details) setDetails(false);
         else setFocused(false);

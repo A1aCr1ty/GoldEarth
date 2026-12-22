@@ -92,6 +92,28 @@ D:\GoldEarth
     └── Cargo.toml
 ```
 
+## iOS 版本（iPhone 移动版）
+
+iOS 版由两部分组成：独立的 iPhone 触屏界面（底部标签栏、返回导航、安全区、1x 根字号、股票三栏滑动切换、笔记列表抽屉）和电脑端命令桥接。手机复用正在运行的桌面 GoldEarth 后端，因此笔记、自选股、行情、知识库和电脑上的本地 Agent 数据保持一致；原生外壳是 `ios/` 下的 SwiftUI + WKWebView 工程，支持首启输入 6 位配对码、下拉刷新、断线重试和原生 Safari 阅读外链。
+
+### 局域网测试（Safari / 添加到主屏幕）
+
+1. 桌面 GoldEarth 保持运行，并在仓库根目录执行 `npm run ios:bridge`（或 `python scripts/ios_bridge.py`），默认监听 `0.0.0.0:17890`。
+2. 手机与电脑连同一 Wi-Fi，打开终端打印的 `http://电脑IP:17890/?token=...` 地址（令牌保存在本机 `.runlogs/ios-bridge-token.json`，请勿公开分享），或在 Safari 分享菜单选择「添加到主屏幕」。Windows 公用网络需放行 `python.exe` 入站或 TCP 17890。
+3. 桌面窗口内 `AppShell` 会自动连接 `http://127.0.0.1:17890` 桥接宿主，执行真实 Tauri 命令并转发 `listen` 流式事件。浏览器强制预览手机布局可用 `?layout=mobile`，切回桌面可用 `?layout=desktop`。
+
+### 原生 IPA 构建与侧载
+
+- 工作流 `.github/workflows/ios-build.yml` 在 GitHub 托管的 macOS runner 上用 XcodeGen 生成工程、构建 arm64 未签名 IPA 并上传 Artifact `GoldEarth-iOS-unsigned`；可手动 `workflow_dispatch` 传 `bridge_host` 作为首次启动默认服务地址，或通过仓库变量 `IOS_DEFAULT_BRIDGE_HOST` 设置。
+- 也可在 Mac 上本地构建：`cd ios && xcodegen generate && xcodebuild -scheme GoldEarth -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`。
+- Windows 侧载：安装非 Microsoft Store 版 iTunes（提供 Apple Mobile Device Support/USB 驱动）和 Sideloadly，手机用 USB 连接并点「信任此电脑」。在 Sideloadly 中选择下载的未签名 IPA、输入 Apple ID 后点 Sideload（可在 Sideloadly 窗口直接输入密码）。免费 Apple ID 签名有效期 7 天（Sideloadly 自动刷新守护进程可在电脑在线时续签）。安装后打开 GoldEarth，输入电脑地址与终端打印的 6 位配对码即可。
+
+### 限制与验证
+
+- 桥接模式下必须保持电脑端 GoldEarth 与 `ios_bridge.py` 运行；手机原生外壳首次配对依赖电脑的 6 位配对码（单 IP 5 分钟内最多失败 5 次）。手机不会本机运行 Windows Agent CLI 或 FFmpeg。
+- 打开电脑本地文件夹/ArcMD/路径定位、文件选择器等桌面专属操作在手机端会返回明确提示；网页原文阅读与外部链接在手机本地 Safari 视图打开。原生外壳与 Safari 均为局域网 HTTP 访问，请只在可信 Wi-Fi 使用。
+- 验证：`npm run ios:test`（平台规则、浏览器端 IPC 注入、Python 桥接鉴权/配对/命令/事件/断连测试），前端 `pnpm --dir app build`。
+
 ## 开发
 
 房价专项验证：在 `app` 执行 `node --test tests/housing.test.cjs`，在 `src-tauri` 执行 `cargo test --lib housing --offline`；主动验证真实来源使用 `cargo test --lib housing --offline -- --include-ignored --nocapture`。测试涵盖官方新房/二手房表格分离、缺月与不同基期、同比、回撤、月供、手动数据保留、完整联网查询和缓存复用。来源参考：[国家统计局数据发布](https://www.stats.gov.cn/sj/zxfb/)、[安居客历史房价](https://www.anjuke.com/fangjia/)、[中国房价行情](https://m.creprice.cn/)。平台验证、网络和页面结构变化可能导致部分来源暂不可用，页面明确显示，不使用搜索摘要凑价格。
