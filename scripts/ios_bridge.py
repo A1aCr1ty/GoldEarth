@@ -305,6 +305,12 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self.send_json(401, {"ok": False, "error": "访问令牌无效，请重新扫码或输入配对码"})
         return False
 
+    def handle_one_request(self) -> None:
+        try:
+            super().handle_one_request()
+        except (ConnectionResetError, BrokenPipeError, TimeoutError):
+            self.close_connection = True
+
     def do_OPTIONS(self) -> None:
         self.send_response(204)
         self.cors_headers()
