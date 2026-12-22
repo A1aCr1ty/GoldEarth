@@ -8,7 +8,7 @@ import type { Quote } from "@/types";
 export function IndexTicker({ indices }: { indices: Quote[] }) {
   if (indices.length === 0) return null;
   return (
-    <div className="flex items-stretch gap-0 overflow-x-auto border-b bg-card/40">
+    <div className="flex shrink-0 items-stretch gap-0 overflow-x-auto border-b bg-card/40">
       {indices.map((q) => {
         const color =
           q.changePct > 0 ? "text-red-500" : q.changePct < 0 ? "text-emerald-500" : "text-muted-foreground";

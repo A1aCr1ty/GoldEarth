@@ -230,7 +230,7 @@ function Row({ label, value, color }: { label: string; value: string; color?: st
 /** 顶部状态提示 */
 export function StatusBar({ error, loading, onRefresh }: { error?: string; loading: boolean; onRefresh: () => void }) {
   return (
-    <div className="flex items-center gap-2 border-b px-4 py-1.5 text-[0.6875rem]">
+    <div className="flex shrink-0 items-center gap-2 border-b px-4 py-1.5 text-[0.6875rem]">
       {error ? (
         <span className="text-destructive">{error}</span>
       ) : (
@@ -238,7 +238,7 @@ export function StatusBar({ error, loading, onRefresh }: { error?: string; loadi
           {loading ? "加载中…" : "数据来自腾讯行情与东方财富公开接口，仅供参考，不构成投资建议"}
         </span>
       )}
-      <Badge variant="outline" className="cursor-pointer" onClick={onRefresh}>
+      <Badge variant="outline" className="shrink-0 cursor-pointer whitespace-nowrap" onClick={onRefresh}>
         刷新
       </Badge>
     </div>

@@ -19,6 +19,13 @@ import { StockSearch } from "@/components/stock/StockSearch";
 import { StrategyPlatform } from "@/components/stock/StrategyPlatform";
 import { ValueResearch } from "@/components/stock/ValueResearch";
 import type { KlinePeriod, RankKind } from "@/types";
+import { isIOSDevice } from "@/lib/mobile";
+
+function isMobileStockLayout(): boolean {
+  if (document.documentElement.classList.contains("ios-mobile")) return true;
+  return isIOSDevice(navigator.userAgent, navigator.platform, navigator.maxTouchPoints)
+    || (Boolean(window.matchMedia?.("(pointer: coarse)").matches) && window.innerWidth <= 1024);
+}
 
 const PERIODS: { value: KlinePeriod; label: string }[] = [
   { value: "minute", label: "分时" },
@@ -48,15 +55,25 @@ export default function StocksPage() {
   const [showBbi, setShowBbi] = useState(false);
   const marketBodyRef = useRef<HTMLDivElement>(null);
   const [mobilePane, setMobilePane] = useState(1);
-  const selectMobilePane = (index: number) => {
+  const selectMobilePane = (index: number, smooth = true) => {
     setMobilePane(index);
     const el = marketBodyRef.current;
-    if (el) el.scrollTo({ left: el.clientWidth * index, behavior: "smooth" });
+    const target = el?.children[index] as HTMLElement | undefined;
+    if (el && target) el.scrollTo({ left: target.offsetLeft, behavior: smooth ? "smooth" : "auto" });
   };
   const selectStock = (code: string) => {
     s.setCurrent(code);
-    if (document.documentElement.classList.contains("ios-mobile")) selectMobilePane(1);
+    if (isMobileStockLayout()) selectMobilePane(1);
   };
+  useEffect(() => {
+    if (!isMobileStockLayout()) return;
+    const timer = window.setTimeout(() => {
+      const el = marketBodyRef.current;
+      const target = el?.children[1] as HTMLElement | undefined;
+      if (el && target) el.scrollLeft = target.offsetLeft;
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     void s.refreshAll();
@@ -150,7 +167,18 @@ export default function StocksPage() {
           <PlainButton key={label} type="button" onClick={() => selectMobilePane(index)} className={`stock-pane-btn ${mobilePane === index ? "is-active" : ""}`}>{label}</PlainButton>
         ))}
       </div>
-      <div ref={marketBodyRef} className="stock-market-body flex min-h-0 flex-1">
+      <div ref={marketBodyRef} className="stock-market-body flex min-h-0 flex-1" onScroll={() => {
+        if (!isMobileStockLayout()) return;
+        const el = marketBodyRef.current;
+        if (!el || el.children.length === 0) return;
+        let best = 0;
+        let bestDistance = Infinity;
+        Array.from(el.children).forEach((child, index) => {
+          const distance = Math.abs((child as HTMLElement).offsetLeft - el.scrollLeft);
+          if (distance < bestDistance) { bestDistance = distance; best = index; }
+        });
+        if (best !== mobilePane) setMobilePane(best);
+      }}>
         {/* 左列：自选股 + 榜单 */}
         <aside className="stock-left-panel flex min-h-0 w-[clamp(12rem,23%,18rem)] shrink-0 flex-col overflow-hidden border-r bg-card/30">
           <div className="min-h-0 flex-[3] overflow-hidden border-b">

@@ -11,7 +11,7 @@ html.ios-mobile select,
 html.ios-mobile textarea {
   font-size: max(16px, 1rem);
 }
-html.ios-mobile [role="dialog"] {
+html.ios-mobile [role="dialog"]:not(.ios-sheet) {
   max-width: calc(100vw - 1.5rem) !important;
   max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2rem) !important;
   overflow-y: auto;
@@ -130,6 +130,8 @@ html.ios-mobile [role="dialog"] {
   -webkit-backdrop-filter: blur(2px);
 }
 .ios-sheet {
+  width: 100%;
+  max-width: none !important;
   display: flex;
   flex-direction: column;
   max-height: min(88dvh, 54rem);
