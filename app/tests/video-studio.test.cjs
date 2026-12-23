@@ -81,3 +81,38 @@ test('clip removal is reversible, positional and keeps at least one shot', () =>
   assert.equal(original.visualReview,'old');
   assert.equal(studio.editDuration(clips),6);
 });
+
+test('recommend by subject or explicit style and find local versions', () => {
+  assert.equal(studio.suggestTrack('黄昏散步'), '心里人梦里见');
+  assert.equal(studio.suggestTrack('流星'), 'Cry For Me');
+  assert.equal(studio.suggestTrack('雨夜'), '空白');
+  assert.equal(studio.suggestTrack('流星', 'moments'), '我会翻过那座山坡');
+  assert.ok(studio.trackMatches("01 One Summer's Day.mp3", "One Summer’s Day"));
+  assert.ok(studio.trackMatches("Cry_for-me.wav", "Cry For Me"));
+  assert.ok(!studio.trackMatches("山间微光.mp3", "空白"));
+});
+
+test('local music follows the shot title when available', () => {
+  assert.equal(studio.localScore('云过远山，树梢留白', '云', ['安静留白 - At Rest.mp3']), 'At Rest');
+  assert.equal(studio.localScore('云隙微明', '', []), null);
+});
+
+test('style presets only change timing and style, preserving audio and mode', () => {
+  for (const [style, seconds, song] of [
+    ['sunset', 8, '幻听'], ['moments', 13, '我会翻过那座山坡'], ['vista', 17, '卡农tome'],
+  ]) {
+    assert.deepEqual({...studio.stylePreset(style)}, {editStyle:style, durationSeconds:seconds});
+    assert.equal(studio.suggestTrack('旅行', style), song);
+  }
+  assert.deepEqual({...studio.stylePreset('balanced')}, {editStyle:'balanced'});
+  assert.equal(studio.suggestTrack('火箭', 'vista'), 'Cry For Me');
+});
+
+test('timeline follows concatenated frame counts, independent of source offsets', () => {
+  const clips = [{startSeconds:7, endSeconds:7.61}, {startSeconds:0, endSeconds:0.81}];
+  const timeline = studio.clipTimeline(clips);
+  assert.equal(timeline[0].frames, 18);
+  assert.equal(timeline[1].start, 0.6);
+  assert.equal(timeline[1].end, 1.4);
+  assert.equal(studio.editDuration([]), 0);
+});

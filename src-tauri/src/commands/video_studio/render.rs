@@ -308,6 +308,13 @@ mod tests {
             Ok("quick") => super::super::model::EditMode::Quick,
             _ => super::super::model::EditMode::Fine,
         };
+        use super::super::model::EditStyle;
+        match std::env::var("GOLDEARTH_DEMO_STYLE").as_deref() {
+            Ok("sunset") => (cfg.edit_style, cfg.duration_seconds) = (EditStyle::Sunset, 8),
+            Ok("moments") => (cfg.edit_style, cfg.duration_seconds) = (EditStyle::Moments, 13),
+            Ok("vista") => (cfg.edit_style, cfg.duration_seconds) = (EditStyle::Vista, 17),
+            _ => {}
+        }
         cfg.color_match = cfg.edit_mode != super::super::model::EditMode::Quick;
         cfg.natural_audio = std::env::var_os("GOLDEARTH_AUDIO").is_some();
         cfg.bgm_asset_id = None;
@@ -328,20 +335,23 @@ mod tests {
             created_at: String::new(),
         };
         if std::env::var_os("GOLDEARTH_TEST_LOCAL").is_some() {
+            println!("TIMING={:?}", plan.clips.iter().map(|c| (30. * (c.end_seconds - c.start_seconds)).round() as u32).collect::<Vec<_>>());
             assert!(plan.clips.iter().all(|c| c.still_at.is_some()
                 || assets
                     .iter()
                     .any(|a| a.id == c.asset_id && a.kind == AssetKind::Image)
                 || c.end_seconds - c.start_seconds
-                    <= if cfg.edit_mode == super::super::model::EditMode::Quick {
+                    <= if cfg.edit_style == EditStyle::Sunset {
+                        10.001
+                    } else if cfg.edit_style == EditStyle::Balanced && cfg.edit_mode == super::super::model::EditMode::Quick {
                         1.801
                     } else {
                         4.001
                     }));
-            assert!(plan.clips.len() >= 2);
+            assert!(plan.clips.len() >= 2 || cfg.edit_style == EditStyle::Sunset);
         } else if let Ok(file) = std::env::var("GOLDEARTH_REPLAY") {
             let raw = fs::read_to_string(file).unwrap();
-            super::super::vision::apply(&mut plan, &raw).unwrap();
+            super::super::vision::apply(&mut plan, &raw, true).unwrap();
         } else {
             super::super::vision::direct(
                 if std::env::var_os("GOLDEARTH_M4").is_some() {
@@ -491,6 +501,14 @@ mod tests {
         assemble(&cfg, &auto_dir, &generated, &audio.path)
             .await
             .unwrap();
+        let mut fast = clips.clone();
+        fast[0].duration = 0.8;
+        fast[1].duration = 0.6;
+        fast.push(fast[1].clone());
+        cfg.edit_style = super::super::model::EditStyle::Moments;
+        let fast_dir = directory.join("fast");
+        fs::create_dir_all(&fast_dir).unwrap();
+        assemble(&cfg, &fast_dir, &fast, &audio.path).await.unwrap();
         // Verify consecutive photo dissolves as well as a hard video cut.
         let clips = vec![
             clips[1].clone(),
@@ -657,8 +675,9 @@ pub async fn assemble(
     let mut frames = 0u64;
     for (i, c) in clips.iter().enumerate() {
         let photo = c.kind == AssetKind::Image;
-        let incoming = photo && i > 0 && clips[i - 1].kind == AssetKind::Image;
-        let extra = if photo && clips.get(i + 1).is_some_and(|n| n.kind == AssetKind::Image) {
+        let dissolve = photo && cfg.edit_style != super::model::EditStyle::Moments;
+        let incoming = dissolve && i > 0 && clips[i - 1].kind == AssetKind::Image;
+        let extra = if dissolve && clips.get(i + 1).is_some_and(|n| n.kind == AssetKind::Image) {
             12
         } else {
             0

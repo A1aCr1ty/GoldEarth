@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VideoConfig {
+    pub edit_style: EditStyle,
     pub edit_mode: EditMode,
     pub natural_audio: bool,
     pub color_match: bool,
@@ -34,9 +35,31 @@ pub enum EditMode {
     Director,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditStyle {
+    #[default]
+    Balanced,
+    Sunset,
+    Moments,
+    Vista,
+}
+
+impl EditStyle {
+    pub fn direction(self) -> &'static str {
+        match self {
+            Self::Balanced => "动静交替，结尾留白",
+            Self::Sunset => "日落散步：优先保留一次完整运镜，前景揭示远景后停留，不虚构画面",
+            Self::Moments => "日常切片：保留开场动作，随后以短镜连接细节与环境，按照明暗、颜色和动作衔接",
+            Self::Vista => "辽阔风景：以天空、地平线或同向运动连接相邻镜头，交替呈现自然与人文",
+        }
+    }
+}
+
 impl Default for VideoConfig {
     fn default() -> Self {
         Self {
+            edit_style: EditStyle::Balanced,
             edit_mode: EditMode::Fine,
             natural_audio: false,
             color_match: true,
@@ -75,7 +98,7 @@ impl VideoConfig {
             self.topic = Self::default().topic;
         }
 
-        self.duration_seconds = self.duration_seconds.clamp(12, 60);
+        self.duration_seconds = self.duration_seconds.clamp(7, 60);
         self.asset_pool_target = self.asset_pool_target.clamp(50, 500);
         let mut times: Vec<String> = self
             .publish_times

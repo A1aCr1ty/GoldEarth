@@ -31,7 +31,7 @@ pub fn validate_plan(
         }
         if asset.kind == AssetKind::Image || clip.still_at.is_some() {
             clip.start_seconds = 0.0;
-            clip.end_seconds = clip.end_seconds.clamp(1.0, 8.0);
+            clip.end_seconds = clip.end_seconds.clamp(0.6, 8.0);
         } else {
             clip.start_seconds = clip.start_seconds.max(0.0);
             if let Some(duration) = asset.duration {
@@ -81,7 +81,7 @@ pub fn validate_plan(
         .filter(|query: &String| !query.is_empty())
         .take(5)
         .collect();
-    if target < 12 {
+    if target < 7 {
         return Err("目标时长无效".into());
     }
     Ok(())
@@ -301,7 +301,7 @@ pub async fn create_plan(
         )
         .await;
         let frames: Vec<_> = raw.chunks_exact(36 * 64).collect();
-        for (from, to) in scene_ranges(&frames, cfg.edit_mode) {
+        for (from, to) in scene_ranges(&frames, cfg.edit_mode, cfg.edit_style) {
             let group = &frames[from..to];
             let start = base + from as f64 * 0.5;
             let available = if image {
@@ -348,7 +348,7 @@ pub async fn create_plan(
         }
     }
     shots.sort_by(|a, b| b.score.total_cmp(&a.score));
-    let (clips, elapsed) = if cfg.edit_mode == EditMode::Quick {
+    let (clips, elapsed) = if cfg.edit_mode == EditMode::Quick && cfg.edit_style != EditStyle::Sunset {
         quick_cut(shots, target, &energy, cfg, usage)
     } else {
         let variants = if cfg.edit_mode == EditMode::Director {
@@ -417,6 +417,39 @@ fn sample_start(length: f64, uses: usize) -> f64 {
     (length - 24.).max(0.) * [0.5, 0., 1., 0.25, 0.75][uses % 5]
 }
 
+// Style timings are editing defaults, not measured beat grids. Leave room
+// for longer holds when the requested duration exceeds the 20-shot budget.
+fn styled_seconds(style: EditStyle, progress: f64, index: usize, base: f64) -> f64 {
+    match style {
+        EditStyle::Balanced => base,
+        EditStyle::Sunset => 10.,
+        EditStyle::Moments if index == 0 => 2.,
+        EditStyle::Moments => [0.8, 0.9, 0.7, 0.8][index % 4],
+        EditStyle::Vista if progress < 0.25 => 1.8,
+        EditStyle::Vista if progress < 0.8 => 1.35,
+        EditStyle::Vista => 2.,
+    }
+}
+
+fn min_hold(style: EditStyle) -> f64 {
+    if style == EditStyle::Moments { 0.6 } else { 1. }
+}
+
+fn snap_length(style: EditStyle, energy: &[f64], elapsed: f64, ideal: f64,
+               min: f64, max: f64, remaining: f64) -> f64 {
+    let hold = min_hold(style);
+    let limit = if style == EditStyle::Moments && elapsed > 0. && ideal <= 1. {
+        max.min(1.).max(min)
+    } else { max };
+    let mut len = (cut_at(energy, elapsed + ideal) - elapsed).clamp(min, limit);
+    if remaining <= max && remaining - len < hold {
+        len = remaining;
+    } else if remaining - len < hold && remaining - hold >= min {
+        len = remaining - hold;
+    }
+    ((len * 30.).round() / 30.).min(max)
+}
+
 fn quick_cut(
     mut shots: Vec<Shot>,
     target: f64,
@@ -427,8 +460,8 @@ fn quick_cut(
     let mut chosen: Vec<Shot> = Vec::new();
     let mut clips = Vec::new();
     let mut elapsed = 0.;
-    while !shots.is_empty() && clips.len() < 20 && target - elapsed >= 1. {
-        let want_photo = clips.len() % 3 != 2;
+    while !shots.is_empty() && clips.len() < 20 && target - elapsed >= min_hold(cfg.edit_style) - 1e-8 {
+        let want_photo = clips.len() % 3 != 2 && !(cfg.edit_style == EditStyle::Moments && clips.is_empty());
         let idx = shots
             .iter()
             .enumerate()
@@ -467,17 +500,20 @@ fn quick_cut(
         }
         let still_at = (!shot.image && want_photo).then_some(shot.best);
         let photo = shot.image || still_at.is_some();
-        let remaining = target - elapsed;
-        let max = remaining.min(if photo { 3.5 } else { shot.available.min(1.8) });
+        let remaining = (target - elapsed).max(min_hold(cfg.edit_style));
+        let style = cfg.edit_style;
+        let max = remaining.min(if photo { 3.5 } else { shot.available.min(if style == EditStyle::Balanced { 1.8 } else { 4. }) });
         let ideal = if photo {
             [2.4, 2.85, 2.6][clips.len() % 3]
         } else {
             1.45
         };
-        let duration = if remaining <= max {
+        let ideal = styled_seconds(style, elapsed / target, clips.len(), ideal)
+            .max(remaining / (20 - clips.len()) as f64).min(max);
+        let duration = if remaining <= max && (style == EditStyle::Balanced || ideal >= max) {
             max
         } else {
-            (cut_at(energy, elapsed + ideal) - elapsed).clamp(1., max)
+            snap_length(style, energy, elapsed, ideal, min_hold(style), max, remaining)
         };
         let start = if photo { 0. } else { shot.start };
         clips.push(VideoClip {
@@ -494,13 +530,14 @@ fn quick_cut(
     (clips, elapsed)
 }
 
-fn scene_ranges(frames: &[&[u8]], mode: EditMode) -> Vec<(usize, usize)> {
+fn scene_ranges(frames: &[&[u8]], mode: EditMode, style: EditStyle) -> Vec<(usize, usize)> {
+    let limit = if style == EditStyle::Sunset { 20 } else { 8 };
     let mut ranges = Vec::new();
     let mut begin = 0;
     for i in 1..=frames.len() {
         let cut =
-            i < frames.len() && mode != EditMode::Quick && distance(frames[i - 1], frames[i]) > 34.;
-        if cut || i == frames.len() || i - begin == 8 {
+            i < frames.len() && (mode != EditMode::Quick || style == EditStyle::Sunset) && distance(frames[i - 1], frames[i]) > 34.;
+        if cut || i == frames.len() || i - begin == limit {
             // Keep a half-second guard before a detected edit at 2 fps.
             let end = if cut { i - 1 } else { i };
             if end > begin {
@@ -542,8 +579,8 @@ fn fine_cut(
     let mut clips = Vec::new();
     let mut elapsed = 0.;
     let mut merit = 0.;
-    while target - elapsed >= 1. && clips.len() < 20 {
-        let remaining = target - elapsed;
+    while target - elapsed >= min_hold(cfg.edit_style) - 1e-8 && clips.len() < 20 {
+        let remaining = (target - elapsed).max(min_hold(cfg.edit_style));
         let last = chosen.last().copied();
         let closing = remaining <= 4.01;
         let mut options: Vec<_> = shots
@@ -553,6 +590,11 @@ fn fine_cut(
                     && !chosen.iter().any(|c| similar(c, s))
             })
             .collect();
+        if cfg.edit_style == EditStyle::Sunset && options.iter().any(|s| {
+            !s.image && s.available >= remaining.min(10.) && (!cfg.auto_select_assets || s.fit > 0)
+        }) {
+            options.retain(|s| !s.image && s.available >= remaining.min(10.));
+        }
         let rank = |s: &Shot| {
             let repeated = chosen.iter().filter(|c| c.id == s.id).count();
             let mut score = s.score.min(28.) + s.fit.min(5) as f64 * 5. + s.available * 2.
@@ -568,6 +610,26 @@ fn fine_cut(
                 if (prev.motion - s.motion).abs() > 5. {
                     score += 4.;
                 }
+            }
+            match cfg.edit_style {
+                EditStyle::Sunset => {
+                    score -= s.motion.min(30.) * 0.55;
+                    if let Some(prev) = last {
+                        score -= prev.light.abs_diff(s.light) as f64 * 0.12;
+                    }
+                }
+                EditStyle::Moments if last.is_some_and(|p| (p.motion > 5.) != (s.motion > 5.)) => score += 9.,
+                EditStyle::Vista => {
+                    if let Some(prev) = last {
+                        // Match broad light/dark shapes and the speed of movement.
+                        score -= distance(&prev.frame, &s.frame) * 0.12;
+                        score -= (prev.motion - s.motion).abs().min(30.) * 0.35;
+                    }
+                    if (0.35..0.75).contains(&(elapsed / target)) {
+                        score += s.motion.min(20.) * 0.7;
+                    }
+                }
+                _ => {}
             }
             if closing {
                 score -= s.motion.min(35.) * 0.45;
@@ -625,20 +687,15 @@ fn fine_cut(
         } else {
             3.05
         };
-        let ideal = (pace * [1., 0.8, 1.18][variant])
-            .max(avg)
-            .max(remaining - capacity)
-            .min(max);
-        let mut len = if remaining <= max + 0.001 || ideal >= max - 0.05 {
+        let style = cfg.edit_style;
+        let min = (remaining - capacity).clamp(min_hold(style), max);
+        let ideal = styled_seconds(style, elapsed / target, clips.len(), pace * [1., 0.8, 1.18][variant])
+            .max(avg).clamp(min, max);
+        let len = if (style == EditStyle::Balanced && remaining <= max + 0.001) || ideal >= max - 0.05 {
             max
         } else {
-            (cut_at(energy, elapsed + ideal) - elapsed)
-                .clamp((remaining - capacity).clamp(1., max), max)
+            snap_length(style, energy, elapsed, ideal, min, max, remaining)
         };
-        if remaining > len && remaining - len < 1. && remaining > 2. {
-            len = remaining - 1.;
-        }
-        len = ((len * 30.).round() / 30.).min(max);
         // Slide the trim window through the shot and avoid blurred endpoints and abrupt internal cuts.
         let span = ((len * 2.).ceil() as usize).clamp(1, shot.frames.len());
         let window_score = |w: &[Vec<u8>]| {
@@ -668,6 +725,11 @@ fn fine_cut(
         merit += rank(shot);
         elapsed += len;
         chosen.push(shot);
+    }
+    // Keep the opening action and the planned timing curve in place.
+    if cfg.edit_style != EditStyle::Balanced {
+        let score = merit / clips.len().max(1) as f64 - 30. * (target - elapsed).abs();
+        return (clips, elapsed, score);
     }
     // Compare cyclic starts and closing shots. Keep trims intact and avoid
     // placing two excerpts from the same source next to one another.
@@ -737,7 +799,7 @@ async fn music_energy(
 
 // Move a boundary without changing the length of the sequence or extending a source.
 pub async fn sync_order(cfg: &VideoConfig, assets: &[VideoAsset], plan: &mut VideoPlan) {
-    if cfg.edit_mode == EditMode::Quick {
+    if cfg.edit_mode == EditMode::Quick || matches!(cfg.edit_style, EditStyle::Sunset | EditStyle::Moments) {
         return;
     }
     let Some(music) = assets
@@ -795,12 +857,43 @@ mod edit_tests {
             .chain(vec![&[160]; 5])
             .map(|v| v.as_slice())
             .collect();
-        assert_eq!(scene_ranges(&frames, EditMode::Fine), vec![(0, 4), (5, 10)]);
+        assert_eq!(scene_ranges(&frames, EditMode::Fine, EditStyle::Balanced), vec![(0, 4), (5, 10)]);
         assert_eq!(
-            scene_ranges(&frames, EditMode::Quick),
+            scene_ranges(&frames, EditMode::Quick, EditStyle::Balanced),
             vec![(0, 8), (8, 10)]
         );
     }
+    #[test]
+    fn style_timelines_keep_an_opening_and_hit_the_requested_duration() {
+        let frames = vec![&[24u8][..]; 16];
+        assert_eq!(scene_ranges(&frames, EditMode::Fine, EditStyle::Sunset), vec![(0, 16)]);
+        let shots: Vec<_> = (0u8..20).map(|i| {
+            let v = i * 12;
+            Shot {
+                motion: 3., frames: vec![vec![v; 16]; 16], fit: 1, scene: 0,
+                light: v, group: String::new(), id: i.to_string(), start: 0.,
+                available: 8., score: 10., image: false, best: 2., frame: vec![v; 16],
+            }
+        }).collect();
+        for (edit_style, target) in [(EditStyle::Sunset, 8.), (EditStyle::Moments, 13.), (EditStyle::Vista, 17.)] {
+            let cfg = VideoConfig { edit_style, ..Default::default() };
+            let (clips, seconds, _) = fine_cut(&shots, target, &[], &cfg, &Default::default(), 0);
+            assert!((seconds - target).abs() < 0.034, "{edit_style:?}: {seconds}");
+            match edit_style {
+                EditStyle::Sunset => assert_eq!(clips.len(), 1),
+                EditStyle::Moments => {
+                    assert!((14..=17).contains(&clips.len()));
+                    assert_eq!(clips[0].end_seconds - clips[0].start_seconds, 2.);
+                    assert!(clips[1..].iter().all(|c| c.end_seconds - c.start_seconds >= 0.599));
+                    let (quick, _) = quick_cut(shots.clone(), target, &[], &cfg, &Default::default());
+                    assert!(quick[0].still_at.is_none() && quick.len() >= 14);
+                }
+                EditStyle::Vista => assert!((9..=13).contains(&clips.len())),
+                _ => unreachable!(),
+            }
+        }
+    }
+
     #[test]
     fn successive_cuts_rotate_even_high_scoring_sources() {
         use super::super::{

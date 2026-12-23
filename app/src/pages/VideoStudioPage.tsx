@@ -15,10 +15,10 @@ import { tauri } from "@/lib/tauri";
 import { errText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import {
-  CatalogEntry, CloudResult, editCatalog, EditDraft, editDuration, editedPlan, toggleRemovedClip, quarkSync, videoThumbnail, usageByWork, filterLibrary, authorizeVideoMail, retryVideoMail, sendVideoMail, formatBytes, formatDuration, isSameLocalDay, jobStatusLabel, StockAsset,
+  CatalogEntry, CloudResult, editCatalog, EditDraft, clipTimeline, editDuration, editedPlan, toggleRemovedClip, quarkSync, videoThumbnail, usageByWork, filterLibrary, authorizeVideoMail, retryVideoMail, sendVideoMail, formatBytes, formatDuration, isSameLocalDay, jobStatusLabel, StockAsset,
   VideoAsset, VideoConfig, VideoJob, VideoPlan, VideoSnapshot, videoMediaUrl, videoStudioConfigure, videoStudioGenerate,
   videoStudioMarkPublished, videoStudioOpenOutput, videoStudioDeleteRecords, videoStudioReviewText, videoStudioRevise, videoStudioRegenerateCopy, videoStudioScan,
-  previewVideoTopic, videoStudioStatus, videoStudioStockDownload, videoStudioStockSearch,
+  editStyles, EditStyle, stylePreset, localScore, suggestTrack, trackMatches, previewVideoTopic, videoStudioStatus, videoStudioStockDownload, videoStudioStockSearch,
 } from "@/lib/videoStudio";
 function oversize(job: VideoJob) {
   return job.mailState === "failed" && /附件超限|5\.3\.4|message exceeded/i.test(job.mailNote ?? "");
@@ -90,10 +90,11 @@ function QuarkSearch(){
   </section>
 }
 
-function JobCard({ job, drafts, names, busy, canMail, onRetry, onSendMail, onDelete, onUpload, onOpen, onCopy, onRegenerateCopy, onPublished, onRevise }: {
+function JobCard({ job, drafts, names, audioNames, busy, canMail, onRetry, onSendMail, onDelete, onUpload, onOpen, onCopy, onRegenerateCopy, onPublished, onRevise }: {
   job: VideoJob;
   drafts: Map<string,EditDraft>;
   names: Map<string, string>;
+  audioNames: string[];
   busy: boolean;
   canMail: boolean;
   onRetry: () => void;
@@ -110,6 +111,7 @@ function JobCard({ job, drafts, names, busy, canMail, onRetry, onSendMail, onDel
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<EditDraft | null>(()=>drafts.get(job.id) ?? null);
   const revision = draft ? editedPlan(draft) : null;
+  const movie = useRef<HTMLVideoElement>(null);
   const editor = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (draft) drafts.set(job.id, draft);
@@ -130,7 +132,7 @@ function JobCard({ job, drafts, names, busy, canMail, onRetry, onSendMail, onDel
               </figure>;
             })}
           </div> : <div className="studio-player">
-            <video key={job.outputPath} onError={() => setPreviewFailed(true)} onLoadedData={() => setPreviewFailed(false)} className="block h-full w-full object-contain" controls preload="metadata" playsInline poster={job.coverPath ? videoMediaUrl(job, "cover.jpg") : undefined} src={videoMediaUrl(job, "video.mp4")}>
+            <video ref={movie} key={job.outputPath} onError={() => setPreviewFailed(true)} onLoadedData={() => setPreviewFailed(false)} className="block h-full w-full object-contain" controls preload="metadata" playsInline poster={job.coverPath ? videoMediaUrl(job, "cover.jpg") : undefined} src={videoMediaUrl(job, "video.mp4")}>
               你的 WebView 不支持视频播放，可点“查看文件”用系统播放器打开。
             </video>
           </div>}
@@ -204,7 +206,7 @@ function JobCard({ job, drafts, names, busy, canMail, onRetry, onSendMail, onDel
                   </Button>
                 </div>
                 <p className="truncate text-muted-foreground" title={names.get(clip.assetId)}>{removed && "已移除 · "}{names.get(clip.assetId) ?? clip.assetId}</p>
-                {!removed && (still ? <label className="block">停留时长（秒）<Input type="number" min={1} max={8} step={0.1} value={clip.endSeconds} onChange={e=>updateClip(index,{startSeconds:0,endSeconds:Number(e.target.value)})} onBlur={()=>updateClip(index,{endSeconds:Math.max(1,Math.min(8,clip.endSeconds))})}/></label> :
+                {!removed && (still ? <label className="block">停留时长（秒）<Input type="number" min={0.6} max={8} step={0.1} value={clip.endSeconds} onChange={e=>updateClip(index,{startSeconds:0,endSeconds:Number(e.target.value)})} onBlur={()=>updateClip(index,{endSeconds:Math.max(0.6,Math.min(8,clip.endSeconds))})}/></label> :
                   <div className="grid grid-cols-2 gap-2"><label>开始（秒）<Input type="number" min={0} step={0.1} value={clip.startSeconds} onChange={e => updateClip(index, { startSeconds: Number(e.target.value) })} /></label><label>结束（秒）<Input type="number" min={0.1} step={0.1} value={clip.endSeconds} onChange={e => updateClip(index, { endSeconds: Number(e.target.value) })} /></label></div>)}
                 {last && <p className="text-muted-foreground">至少保留一个镜头</p>}
               </div>
@@ -213,8 +215,22 @@ function JobCard({ job, drafts, names, busy, canMail, onRetry, onSendMail, onDel
           <div className="flex flex-wrap items-center gap-2"><Button size="sm" disabled={busy || !revision.clips.length} onClick={() => { void onRevise(job, revision).then(ok => { if (ok) setDraft(null); }); }}><RefreshCw className="h-3.5 w-3.5" />重新导出成片</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => setDraft(null)}>取消修改</Button><span className="text-muted-foreground">{revision.clips.length} 个镜头 · 约 {editDuration(revision.clips).toFixed(1)} 秒</span></div>
         </div>}
         {expanded && job.plan && <div className="mt-4 space-y-2 rounded-lg bg-muted/30 p-3 text-xs">
-          {job.plan.clips.map((clip, index) => <div key={`${clip.assetId}-${index}`} className="flex gap-2 leading-5"><span className="font-mono text-muted-foreground">{String(index + 1).padStart(2, "0")}</span><span className="min-w-0 flex-1 truncate">{clip.stillAt != null ? "定格 · " : ""}{names.get(clip.assetId) ?? clip.assetId}</span><span className="shrink-0 text-muted-foreground">{clip.startSeconds.toFixed(1)}–{clip.endSeconds.toFixed(1)}s</span></div>)}
+          <p className="font-medium">成片时间轴 · {job.plan.clips.length} 镜 · {editDuration(job.plan.clips).toFixed(2)} 秒</p>
+          {clipTimeline(job.plan.clips).map(({clip, start, end, frames}, index) =>
+            <button type="button" key={index} disabled={!job.outputPath || previewFailed || job.status !== "ready"}
+              title={`原片 ${clip.startSeconds.toFixed(2)}–${clip.endSeconds.toFixed(2)} 秒，${frames} 帧`}
+              className="flex w-full items-center gap-2 rounded px-1 text-left leading-6 enabled:hover:bg-primary/10"
+              onClick={() => {
+                const video = movie.current;
+                if (video) { video.pause(); video.currentTime = start + 1 / 60; }
+              }}>
+              <span className="font-mono text-muted-foreground">{String(index+1).padStart(2,"0")}</span>
+              <span className="shrink-0 font-mono">{start.toFixed(2)}–{end.toFixed(2)}</span>
+              <span className="min-w-0 flex-1 truncate">{clip.stillAt != null ? "定格 · " : ""}{names.get(clip.assetId) ?? clip.assetId}</span>
+              <span className="shrink-0 font-mono text-primary">{(frames/30).toFixed(2)}s</span>
+            </button>)}
           {job.plan.visualReview && <p className="whitespace-pre-wrap leading-5">画面分析 · {job.plan.visualReview}</p>}
+          <p>按成片文案推荐配乐 · 《{localScore(job.title, job.plan.description, audioNames) ?? suggestTrack([job.title, job.plan.description, ...job.plan.tags].join(" "))}》</p>
           {job.plan.bgmReason && <p className="border-t pt-2 leading-5 text-muted-foreground">BGM：{job.plan.bgmReason}</p>}
           {!!job.plan.searchQueries.length && <p className="leading-5 text-muted-foreground">建议补充素材：{job.plan.searchQueries.join(" / ")}</p>}
         </div>}
@@ -304,6 +320,7 @@ export default function VideoStudioPage() {
     const timer = window.setInterval(refresh, 600000);
     return () => { active = false; window.clearInterval(timer); };
   }, [loaded, recent]);
+  const audioNames = useMemo(() => assets.filter(a => a.kind === "audio").map(a => a.name), [assets]);
   const names = useMemo(() => new Map(assets.map(asset => [asset.id, asset.name])), [assets]);
   const visuals = assets.filter(asset => asset.kind !== "audio");
   const today = jobs.filter(job => isSameLocalDay(job.createdAt) && job.status === "ready").length;
@@ -504,6 +521,7 @@ export default function VideoStudioPage() {
     setPage(next);
     scrollArea.current?.scrollTo(0,0);
   }
+  const suggested = suggestTrack(config.topic, config.editStyle);
   const music=assets.find(a=>a.id===config.bgmAssetId)?.name ?? "山间微光";
   const engine=directors.find(a=>a.id===config.visionAgentId)?.name;
 
@@ -548,13 +566,28 @@ export default function VideoStudioPage() {
         <h3 className="border-t pt-4 text-sm font-semibold">排程与成片</h3>        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className="space-y-2 text-xs font-medium">第一条（北京时间）<Input type="time" value={config.publishTimes[0]} onChange={e => setConfig({ ...config, publishTimes: [e.target.value, config.publishTimes[1]] })} /></label>
           <label className="space-y-2 text-xs font-medium">第二条（北京时间）<Input type="time" value={config.publishTimes[1]} onChange={e => setConfig({ ...config, publishTimes: [config.publishTimes[0], e.target.value] })} /></label>
-          <label className="space-y-2 text-xs font-medium">目标时长<FieldSelect className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={config.durationSeconds} onChange={e => setConfig({ ...config, durationSeconds: Number(e.target.value) })}>{[12, 15, 20, 28, 35, 45, 60].map(value => <option key={value} value={value}>约 {value} 秒</option>)}</FieldSelect></label>
+          <div className="col-span-full space-y-2 text-xs">
+            <strong>剪辑风格</strong>
+            <p className="text-muted-foreground">点选作者风格会保存推荐时长，之后可自行调整。均衡保留当前时长。素材不足或目标过长时，单镜会延长或成片缩短。</p>
+          <div className="grid grid-cols-2 gap-2">
+            {(Object.keys(editStyles) as EditStyle[]).map(id => {
+              const active = (config.editStyle ?? "balanced") === id;
+              return <button type="button" key={id} disabled={busy} aria-pressed={active}
+                onClick={() => void save(stylePreset(id))}
+                className={cn("rounded-md border p-3 text-left", active && "border-primary bg-primary/5")}>
+                <strong>{editStyles[id][0]}</strong>
+                <span className="mt-1 block text-muted-foreground">{editStyles[id][1]}</span>
+              </button>;
+            })}
+          </div>
+          </div>
+          <label className="space-y-2 text-xs font-medium">目标时长<FieldSelect className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={config.durationSeconds} onChange={e => setConfig({ ...config, durationSeconds: Number(e.target.value) })}>{[7, 8, 9, 10, 12, 13, 15, 17, 20, 28, 35, 45, 60].map(value => <option key={value} value={value}>约 {value} 秒</option>)}</FieldSelect></label>
           <label className="space-y-2 text-xs font-medium">连续 BGM（授权音频）<FieldSelect className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={config.bgmAssetId ?? ""} disabled={busy} onChange={e => void save({ bgmAssetId: e.target.value || null })}><option value="">内置原创 · 山间微光</option>{assets.filter(asset => asset.kind === "audio").map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {formatDuration(asset.duration)}</option>)}</FieldSelect><span className="block text-[11px] text-muted-foreground">音乐连续播放，片尾淡出。自动制作时长受音乐和可用镜头长度限制。</span></label>
         </div>
         <fieldset className="space-y-3 rounded-lg border p-3 text-xs">
           <legend className="px-1 font-medium">剪辑方式</legend>
           <div className="grid gap-2 sm:grid-cols-3">
-            {([["quick","快速","沿用照片定格与短镜头"],["fine","精细","优先动态画面，按动作和音乐选切点"],["director","导演","比较三组本地剪辑方案，择优出片"]] as const).map(([id,name,note]) =>
+            {([["quick","快速","日落优先长镜，其余穿插定格与短镜"],["fine","精细","优先动态画面，按动作和音乐选切点"],["director","导演","比较三组本地剪辑方案，择优出片"]] as const).map(([id,name,note]) =>
               <PlainButton type="button" key={id} aria-pressed={config.editMode===id}
                 onClick={()=>setConfig({...config,editMode:id})}
                 className={cn("rounded-md border p-3 text-left",config.editMode===id && "border-primary bg-primary/5")}>
@@ -567,7 +600,7 @@ export default function VideoStudioPage() {
         <label className="block space-y-2 text-xs font-medium">镜头分析与构图
           <FieldSelect value={config.visionAgentId ?? ""} onChange={e => setConfig({...config, visionAgentId:e.target.value || null})} className="h-9 w-full rounded-md border bg-background px-3">
             <option value="">仅本地分析</option>
-            <option value="minimax-m4">MiniMax Code · M4（@KK.Dai 旅行剪辑）</option>
+            <option value="minimax-m4">MiniMax Code · M4（旅行剪辑）</option>
             {directors.map(a => <option key={a.id} value={a.id}>{a.name} · Kimi</option>)}
           </FieldSelect>
           <span className="block text-muted-foreground">启用后，每次制作会将候选镜头缩略图和主题发给所选模型服务，分析人物动作、景观、主体位置和叙事顺序。失败时自动使用本地方案。手动扫描或制作时刷新本地索引。扫描只更新索引，不下载云端文件，也不会删除原片或历史成片。</span>
@@ -577,15 +610,24 @@ export default function VideoStudioPage() {
             <Button size="sm" variant="outline" onClick={() => void tauri.openReader("https://qishui.douyin.com/", "汽水音乐官网")}>官方下载入口 ↗</Button>
             <Button size="sm" disabled={busy || !config.sourceDir} onClick={() => void chooseMusic()}>选择已下载音频</Button>
           </div>
-          <p className="text-muted-foreground">参考 @KK.Dai 的作品标注。请在汽水音乐确认曲目和使用权限，再选择可独立播放的授权音频，平台离线缓存无法直接剪辑。</p>
+          <p>制作前推荐 · 《{suggested}》　当前配乐 · {music}</p>
+          <p className="text-muted-foreground">KK.Dai 作品标签有《空白》《Cry For Me》《卡农tome》，Hope.bo 有《我会翻过那座山坡》。《幻听》来自 Dreamboat 作品评论，待核实。其余为选曲建议，版本请自行核对。本地候选按文件名匹配，使用前请确认授权。切换风格保留当前音乐。</p>
           <div className="flex flex-wrap gap-2">{[
-            ["空白","https://m.douyin.com/qishui/playlist/7455831981646776358"],
+            ["空白","https://www.douyin.com/video/7372193026698956032"],
+            ["幻听","https://www.douyin.com/video/7690926427165009763"],
+            ["我会翻过那座山坡","https://www.douyin.com/video/7711963728477020081"],
+            ["卡农tome","https://www.douyin.com/video/7706870701978503119"],
             ["心里人梦里见","https://m.douyin.com/qishui/playlist/7480828974420084736"],
+            ["One Summer’s Day","https://qishui.douyin.com/"],
             ["Cry For Me","https://www.douyin.com/video/7460819861669825826"]
-          ].map(([song,url]) => {
-            const match=assets.find(a => a.kind==="audio" && a.name.toLowerCase().includes(song.toLowerCase()));
-            return <div key={song} className="flex items-center gap-1"><Button size="sm" variant="outline" onClick={() => void tauri.openReader(url, song)}>{song} ↗</Button>
-              {match && <Button size="sm" onClick={()=>setConfig({...config,bgmAssetId:match.id})}>选用本地版</Button>}</div>
+          ].sort(([a],[b]) => Number(b===suggested)-Number(a===suggested)).map(([song,url]) => {
+            const matches=assets.filter(a => a.kind==="audio" && trackMatches(a.name,song));
+            return <div key={song} className="flex flex-wrap items-center gap-1">
+              <Button size="sm" variant="outline" onClick={() => void tauri.openReader(url, song)}>{song} ↗</Button>
+              {!matches.length && <span className="text-muted-foreground">素材库未匹配</span>}
+              {matches.map(match => <Button key={match.id} size="sm" disabled={busy || config.bgmAssetId===match.id}
+                onClick={()=>void save({bgmAssetId:match.id})}>{config.bgmAssetId===match.id?"已选":"选用"} · {match.name}</Button>)}
+            </div>
           })}</div>
         </div>
         <label className="flex items-start gap-3 rounded-lg border p-3"><FieldInput type="checkbox" className="mt-1 accent-primary" checked={config.autoSelectAssets} onChange={e => setConfig({ ...config, autoSelectAssets: e.target.checked })} /><span><span className="block text-xs font-medium">自动选择素材</span><span className="mt-1 block text-[11px] leading-5 text-muted-foreground">按主题和使用记录筛选画面。关闭后只从手动勾选的素材中选镜。</span></span></label>
@@ -717,7 +759,7 @@ export default function VideoStudioPage() {
           <Button variant="outline" onClick={()=>navigate(visuals.length?"assets":"settings")}>{visuals.length?"查看素材":"配置素材目录"}</Button>
         </section>}
         {job && <div className="studio-layout">
-          <JobCard onRetry={()=>void retryMail(job)} onSendMail={item => void sendMail(item)} key={job.id} drafts={drafts.current} job={job} names={names} busy={busy} canMail={verified && !!config.mailEnabled && !!job.outputPath} onUpload={path => void openUpload(path)} onDelete={() => void deleteRecords(job.id)} onOpen={path => void openOutput(path)} onCopy={item => void publish(item)} onRegenerateCopy={item => void regenerateCopy(item)} onPublished={item => void markPublished(item)} onRevise={(item, plan) => revise(item, plan)} />
+          <JobCard onRetry={()=>void retryMail(job)} onSendMail={item => void sendMail(item)} key={job.id} drafts={drafts.current} job={job} names={names} audioNames={audioNames} busy={busy} canMail={verified && !!config.mailEnabled && !!job.outputPath} onUpload={path => void openUpload(path)} onDelete={() => void deleteRecords(job.id)} onOpen={path => void openOutput(path)} onCopy={item => void publish(item)} onRegenerateCopy={item => void regenerateCopy(item)} onPublished={item => void markPublished(item)} onRevise={(item, plan) => revise(item, plan)} />
           <aside className="min-w-0 rounded-xl border bg-card p-3">
             <div className="mb-2 flex items-center justify-between pl-1"><h2 className="text-sm font-semibold">作品记录</h2><Button size="sm" variant="ghost" className="text-xs text-muted-foreground hover:text-destructive" disabled={busy} onClick={()=>void deleteRecords(null)}>清空记录</Button></div>
             <div className="studio-history space-y-2">

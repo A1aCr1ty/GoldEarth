@@ -5,6 +5,7 @@ export type AssetKind = "video" | "image" | "audio";
 export interface CatalogEntry {alias:string;group:string;removed:boolean}
 export interface CloudResult {items:{folder:string;name:string;kind:"image"|"video";size:number}[];remaining:number;scanned:number}
 export interface VideoConfig {
+  editStyle?: EditStyle;
   editMode: "quick" | "fine" | "director";
   naturalAudio: boolean;
   colorMatch: boolean;
@@ -247,6 +248,69 @@ export function editedPlan({ removed = [], ...plan }: EditDraft): VideoPlan {
   return removed.length ? { ...plan, clips, visualReview: null } : plan;
 }
 
+// The renderer rounds each clip to whole frames before concatenating.
+export function clipTimeline(clips: VideoClip[]) {
+  let cursor = 0;
+  return clips.map(clip => {
+    const startFrame = cursor;
+    const frames = Math.max(1, Math.round((clip.endSeconds - clip.startSeconds) * 30));
+    cursor += frames;
+    return { clip, start: startFrame / 30, end: cursor / 30, frames };
+  });
+}
+
 export function editDuration(clips: VideoClip[]) {
-  return clips.reduce((frames, c) => frames + Math.max(1, Math.round((c.endSeconds - c.startSeconds) * 30)), 0) / 30;
+  const timeline = clipTimeline(clips);
+  return timeline[timeline.length - 1]?.end ?? 0;
+}
+
+export const editStyles = {
+  balanced: ["均衡", "按主题推荐音乐，保留原有剪辑节奏"],
+  sunset: ["日落散步 · Dreamboat", "8 秒 · 优先保留一次完整运镜，缺长镜时拼接"],
+  moments: ["日常切片 · Hope.bo", "13 秒 · 约 2 秒动作开场，随后 0.6–1 秒快切"],
+  vista: ["辽阔风景 · KK.Dai", "17 秒 · 相似明暗与运动衔接，中段加快，尾段舒展"],
+} as const;
+export type EditStyle = keyof typeof editStyles;
+
+export function stylePreset(editStyle: EditStyle): Partial<VideoConfig> {
+  if (editStyle === "balanced") return { editStyle };
+  return { editStyle, durationSeconds: { sunset: 8, moments: 13, vista: 17 }[editStyle] };
+}
+
+export function suggestTrack(text: string, style: EditStyle = "balanced") {
+  if (style === "sunset") return "幻听";
+  if (style === "moments") return "我会翻过那座山坡";
+  if (style === "vista") return /火箭|星空|流星|极光|烟花/.test(text) ? "Cry For Me" : "卡农tome";
+  if (style === "balanced") {
+    if (/星空|流星|极光|雪山|云海|震撼|火箭|烟花/.test(text)) style = "vista";
+    else if (/日落|黄昏|晚霞|夕阳|散步|暮色/.test(text)) style = "sunset";
+    else if (/雨夜|孤独|遗憾|告别/.test(text)) return "空白";
+    else style = "moments";
+  }
+  return { sunset: "心里人梦里见", moments: "One Summer’s Day", vista: "Cry For Me" }[style];
+}
+
+export function trackMatches(file: string, song: string) {
+  const normalize = (v: string) => v.normalize("NFKC").toLowerCase().replace(/[\s’'_.-]/g, "");
+  return normalize(file.replace(/\.[a-z0-9]+$/i, "")).includes(normalize(song));
+}
+
+const localScores: [RegExp, string][] = [
+  [/叶尖|水滴|留白|露珠/, "At Rest"],
+  [/橘光|金色|草穗|漫步/, "Easy Lemon"],
+  [/帐篷|火苗|篝火|手心/, "Inspired"],
+  [/青蓝|枝叶|树影|林间/, "Ambiment"],
+  [/杯沿|咖啡|早餐/, "Life of Riley"],
+  [/脚尖|旅行|沿途/, "Carefree"],
+  [/云隙|雪山|峡谷|胜景/, "Inspired"],
+  [/阴天|云|柱间|夜色/, "Dream Culture"],
+];
+
+export function localScore(title: string, description: string, files: string[]) {
+  for (const text of [title, description]) {
+    for (const [pattern, song] of localScores) {
+      if (pattern.test(text) && files.some(file => trackMatches(file, song))) return song;
+    }
+  }
+  return null;
 }
