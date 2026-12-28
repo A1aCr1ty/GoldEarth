@@ -145,6 +145,20 @@ fn update_job(app: &AppHandle, job: &mut VideoJob, status: &str) -> Result<(), S
     store::save_job(app, job)
 }
 
+fn ensure_local_bgm(
+    dir: &std::path::Path,
+    config: &mut VideoConfig,
+    all: &mut Vec<VideoAsset>,
+) -> Result<(), String> {
+    let has_selected_audio = config.bgm_asset_id.as_ref().is_some_and(|id| {
+        all.iter().any(|asset| asset.kind == AssetKind::Audio && &asset.id == id)
+    });
+    if !has_selected_audio {
+        config.bgm_asset_id = None;
+    }
+    store::ensure_music(dir, config, all)
+}
+
 async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guard: RunGuard) {
     let result = async {
         update_job(&app, &mut job, "planning")?;
@@ -154,7 +168,7 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
         }
         let mut all = store::scan(&app, &config).await?;
         let mut config = config;
-        store::ensure_music(&store::data_dir(&app)?, &mut config, &mut all)?;
+        ensure_local_bgm(&store::data_dir(&app)?, &mut config, &mut all)?;
         if let Some(count) = input.parts {
             return series::run(&app, &mut job, &config, &all, &input, count).await;
         }
@@ -209,8 +223,6 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
         let mut plan =
             planner::create_plan(&config, &candidates, topic, &library::usage(&history)).await?;
         planner::refine_copy(&mut plan, &base, &previous_titles);
-        plan.title = idea.title(&previous_titles);
-        plan.description = format!("{}。{}", idea.angle, plan.description);
         if let Some(id) = &config.vision_agent_id {
             let agent = vision::resolve(id, app.state::<crate::AppState>().storage.list_agents());
             let dir = store::data_dir(&app)?
@@ -235,11 +247,9 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
             if let Err(e) = result {
                 plan.visual_review = Some(format!("已回退本地剪辑：{e}"));
             }
-            planner::sync_order(&config, &candidates, &mut plan).await;
-            planner::avoid_repeated_title(&mut plan, topic, &previous_titles);
+            planner::avoid_repeated_title(&mut plan, &base, &previous_titles);
         }
         inspiration::vary_tags(&mut plan.tags, idea.sign, idea.hook, &history);
-        plan.description = format!("{}｜{}\n{}", idea.hook, idea.note, plan.description);
         export_plan(&app, &mut job, &config, &candidates, plan).await?;
         Ok::<(), String>(())
     }
@@ -253,6 +263,15 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
 
 async fn export_plan(app: &AppHandle, job: &mut VideoJob, config: &VideoConfig, candidates: &[VideoAsset], mut plan: model::VideoPlan) -> Result<(), String> {
     let bgm = planner::apply_bgm(&mut plan, candidates, config.bgm_asset_id.as_deref())?;
+    let seconds: f64 = plan
+        .clips
+        .iter()
+        .map(|clip| clip.end_seconds - clip.start_seconds)
+        .sum();
+    let energy = planner::music_energy(config, &bgm.path, seconds.max(1.))
+        .await
+        .unwrap_or_default();
+    planner::sync_order(config, candidates, &mut plan, &energy);
     job.title = plan.title.clone();
     job.description = plan.description.clone();
     job.tags = plan.tags.clone();
@@ -337,10 +356,9 @@ pub async fn video_studio_revise(
         return Err("本次使用的原片已移入回收站，无法重新剪辑；可继续重新生成文案".into());
     }
     let previous = job.clone();
-    let config = store::config(&app);
+    let mut config = store::config(&app);
     let mut assets = store::scan(&app, &config).await?;
-    let mut config = config;
-    store::ensure_music(&store::data_dir(&app)?, &mut config, &mut assets)?;
+    ensure_local_bgm(&store::data_dir(&app)?, &mut config, &mut assets)?;
     for asset in &mut assets {
         if asset.kind != AssetKind::Audio {
             asset.media_attached = true;
@@ -516,12 +534,17 @@ pub async fn video_studio_regenerate_copy(
         planner::refine_copy(&mut generated, &config.topic, &previous_titles);
     }
     if generated.series_topic.is_none() {
-        if let Some(header) = job.description.lines().next() {
+        // Keep inspiration tags across rewrites, including jobs with a legacy header.
+        if let Some((sign, hook)) = job.tags.first().and_then(|tag| {
+            crate::horoscope::Zodiac::ALL.into_iter()
+                .find(|z| z.name() == tag.as_str()).zip(job.tags.get(1))
+        }) {
+            inspiration::vary_tags(&mut generated.tags, sign, hook, &store::jobs(&app));
+        } else if let Some(header) = job.description.lines().next() {
             if let Some((hook, note)) = header.split_once('｜') {
                 if let Some(sign) = crate::horoscope::Zodiac::ALL.into_iter()
                     .find(|z| note.split('·').any(|part| part.trim() == z.name())) {
                     inspiration::vary_tags(&mut generated.tags, sign, hook, &store::jobs(&app));
-                    generated.description = format!("{header}\n{}", generated.description);
                 }
             }
         }
@@ -556,6 +579,38 @@ pub fn video_studio_mark_published(app: AppHandle, job_id: String) -> Result<Vid
         .find(|job| job.id == job_id)
         .ok_or("作品不存在")?;
     publisher::mark_published(&app, job)
+}
+
+#[tauri::command]
+pub async fn video_studio_xhs_login(app: AppHandle) -> Result<String, String> {
+    publisher::login_xiaohongshu(&app).await
+}
+
+#[tauri::command]
+pub async fn video_studio_xhs_auth_check(app: AppHandle) -> Result<bool, String> {
+    publisher::check_xiaohongshu_auth(&app).await
+}
+
+#[tauri::command]
+pub async fn video_studio_upload_xiaohongshu(app: AppHandle, job_id: String) -> Result<VideoJob, String> {
+    let job = store::jobs(&app)
+        .into_iter()
+        .find(|job| job.id == job_id)
+        .ok_or("作品不存在")?;
+    publisher::upload_xiaohongshu(&app, job).await
+}
+
+#[tauri::command]
+pub async fn video_studio_upload_douyin(
+    app: AppHandle,
+    job_id: String,
+    bgm: Option<String>,
+) -> Result<VideoJob, String> {
+    let job = store::jobs(&app)
+        .into_iter()
+        .find(|job| job.id == job_id)
+        .ok_or("作品不存在")?;
+    publisher::upload_douyin(&app, job, bgm).await
 }
 
 #[tauri::command]
@@ -603,6 +658,18 @@ pub fn video_studio_open_output(path: String) -> Result<(), String> {
 pub fn start_scheduler(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         for mut job in store::jobs(&app) {
+            if job.xhs_publish_status == "uploading" {
+                job.xhs_publish_status = "publish_failed".into();
+                job.xhs_publish_message =
+                    Some("上次小红书上传在应用退出时中断；重发前请先到小红书「笔记管理」核实是否已发布".into());
+                let _ = store::save_job(&app, &job);
+            }
+            if job.publish_status == "uploading" {
+                job.publish_status = "publish_failed".into();
+                job.publish_message =
+                    Some("上次抖音上传在应用退出时中断；重试前请先到抖音确认是否已发布，避免重复".into());
+                let _ = store::save_job(&app, &job);
+            }
             if job.mail_state.as_deref() == Some("sending") {
                 job.mail_state = Some("failed".into());
                 job.mail_note = Some("上次投递中断，重试前请核对收件箱".into());
@@ -661,6 +728,29 @@ pub fn start_scheduler(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_bgm_falls_back_to_embedded_track_without_network() {
+        let dir = std::env::temp_dir().join(format!("goldearth-bgm-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = VideoConfig {
+            bgm_asset_id: Some("openverse:12345".into()),
+            ..Default::default()
+        };
+        let mut assets = Vec::new();
+        ensure_local_bgm(&dir, &mut config, &mut assets).unwrap();
+        assert_eq!(config.bgm_asset_id.as_deref(), Some("builtin-valley-v1"));
+        let bgm = planner::apply_bgm(
+            &mut model::VideoPlan::default(),
+            &assets,
+            config.bgm_asset_id.as_deref(),
+        )
+        .unwrap();
+        assert!(std::path::Path::new(&bgm.path).is_file());
+        let bytes = std::fs::metadata(&bgm.path).unwrap().len();
+        assert!(bytes > 10_000);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     use chrono::{NaiveDate, NaiveTime};
 
     #[test]

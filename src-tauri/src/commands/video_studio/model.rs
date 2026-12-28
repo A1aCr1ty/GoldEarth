@@ -24,6 +24,11 @@ pub struct VideoConfig {
     pub duration_seconds: u32,
     pub music_file: Option<String>,
     pub bgm_asset_id: Option<String>,
+    pub douyin_cli_path: String,
+    pub douyin_cli_args: String,
+    pub douyin_bgm: String,
+    pub xhs_cli_path: String,
+    pub xhs_cli_args: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +84,11 @@ impl Default for VideoConfig {
             duration_seconds: 28,
             music_file: None,
             bgm_asset_id: None,
+            douyin_cli_path: String::new(),
+            douyin_cli_args: String::new(),
+            douyin_bgm: String::new(),
+            xhs_cli_path: String::new(),
+            xhs_cli_args: String::new(),
         }
     }
 }
@@ -88,6 +98,11 @@ impl VideoConfig {
         self.mail_address = self.mail_address.trim().to_lowercase();
         self.source_dir = self.source_dir.trim().into();
         self.ffmpeg_path = self.ffmpeg_path.trim().into();
+        self.douyin_cli_path = self.douyin_cli_path.trim().into();
+        self.douyin_cli_args = self.douyin_cli_args.trim().into();
+        self.douyin_bgm = self.douyin_bgm.trim().chars().take(60).collect();
+        self.xhs_cli_path = self.xhs_cli_path.trim().into();
+        self.xhs_cli_args = self.xhs_cli_args.trim().into();
         self.bgm_asset_id = self.bgm_asset_id.take().and_then(|id| {
             let id = id.trim().to_string();
             (!id.is_empty()).then_some(id)
@@ -207,6 +222,10 @@ pub struct VideoJob {
     pub publish_status: String,
     pub publish_message: Option<String>,
     pub published_at: Option<String>,
+    #[serde(default)]
+    pub xhs_publish_status: String,
+    #[serde(default)]
+    pub xhs_publish_message: Option<String>,
 }
 
 impl VideoJob {
@@ -234,6 +253,8 @@ impl VideoJob {
             publish_status: "not_ready".into(),
             publish_message: None,
             published_at: None,
+            xhs_publish_status: String::new(),
+            xhs_publish_message: None,
         }
     }
 }

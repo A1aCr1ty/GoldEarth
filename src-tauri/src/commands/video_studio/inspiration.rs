@@ -18,34 +18,7 @@ pub struct Idea {
     pub hook: &'static str,
     pub angle: &'static str,
     pub note: String,
-    mood: String,
     pub sign: Zodiac,
-}
-
-impl Idea {
-    pub fn title(&self, previous: &[String]) -> String {
-        let m = &self.mood;
-        let stem = match self.hook {
-            "追光" => format!("{m}，去有光的地方"),
-            "偶遇" => format!("谁和{m}擦肩而过"),
-            "慢行" => format!("{m}慢半拍也好"),
-            "远方" => format!("寄给{m}的远方"),
-            "回望" => format!("{m}回头的那一秒"),
-            "呼吸" => format!("给{m}一口自由的空气"),
-            "拾色" => format!("{m}的调色盘"),
-            _ => format!("{m}，这就出发"),
-        };
-        (1..)
-            .map(|i| {
-                if i == 1 {
-                    stem.clone()
-                } else {
-                    format!("{stem} · {i}")
-                }
-            })
-            .find(|s| !previous.contains(s))
-            .unwrap()
-    }
 }
 
 fn next_sign(done: &[&VideoJob]) -> Zodiac {
@@ -124,14 +97,6 @@ pub async fn today(app: &tauri::AppHandle, history: &[VideoJob]) -> Idea {
         notes.push(format!("{sky} {:.0}℃", r.now.temperature));
         offset = r.now.code as usize;
     }
-    let mood = format!(
-        "{}{}",
-        notes
-            .first()
-            .map(|s| format!("{} · ", s.split_whitespace().next().unwrap_or("")))
-            .unwrap_or_default(),
-        sign.name()
-    );
     let mut astro = sign.name().to_string();
     if let Ok(Ok(report)) = h {
         if let Some(color) = report.lucky_color {
@@ -148,7 +113,7 @@ pub async fn today(app: &tauri::AppHandle, history: &[VideoJob]) -> Idea {
         .min_by_key(|(key, _)| {
             done.iter()
                 .take(7)
-                .filter(|j| j.description.starts_with(&format!("{key}｜")))
+                .filter(|j| j.description.starts_with(&format!("{key}｜")) || j.tags.iter().any(|tag| tag == *key))
                 .count()
         })
         .unwrap();
@@ -156,7 +121,6 @@ pub async fn today(app: &tauri::AppHandle, history: &[VideoJob]) -> Idea {
         hook,
         angle,
         note: notes.join(" · "),
-        mood,
         sign,
     }
 }

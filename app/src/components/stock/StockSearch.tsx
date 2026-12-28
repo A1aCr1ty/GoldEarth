@@ -62,7 +62,7 @@ export function StockSearch({ items, onAdd }: {
   }
 
   return (
-    <div className="min-h-0 shrink-0 border-b bg-background/80 p-2" onBlur={(e) => {
+    <div className="relative min-h-0 shrink-0 border-b border-border/60 bg-card/40 px-2 py-1.5" onBlur={(e) => {
       if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false);
     }}>
       <div className="flex min-w-0 items-center gap-1.5">
@@ -104,7 +104,7 @@ export function StockSearch({ items, onAdd }: {
         </Button>
       </div>
       {open && text && (
-        <div className="mt-2 min-w-0 overflow-hidden rounded-md border bg-background">
+        <div className="absolute left-2 right-2 top-full z-30 mt-1 min-w-0 overflow-hidden rounded-lg border border-border bg-card shadow-xl">
           <div className="border-b bg-muted/40 px-2 py-1 text-[0.625rem] text-muted-foreground">搜索结果 · ↑↓ 选择，回车添加</div>
           <div id={listId} role="listbox" aria-label="股票搜索结果" aria-busy={loading} className="max-h-[min(10rem,18vh)] overflow-y-auto overscroll-contain">
             {loading || composing ? (

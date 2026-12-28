@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "./VideoStudioPage.css";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import {
-  Trash2, Undo2, Mail, CalendarClock, Check, ChevronDown, CircleAlert, Clapperboard, CloudDownload, ExternalLink,
+  Trash2, Undo2, LogIn, Mail, CalendarClock, Check, ChevronDown, CircleAlert, Clapperboard, CloudDownload, ExternalLink,
   FileVideo, Film, FolderOpen, Image, LoaderCircle, Music2, Play, Search, Settings2, Sparkles, Upload, Pencil, RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,8 +17,8 @@ import { cn } from "@/lib/utils";
 import {
   CatalogEntry, CloudResult, editCatalog, EditDraft, clipTimeline, editDuration, editedPlan, toggleRemovedClip, quarkSync, videoThumbnail, usageByWork, filterLibrary, authorizeVideoMail, retryVideoMail, sendVideoMail, formatBytes, formatDuration, isSameLocalDay, jobStatusLabel, StockAsset,
   VideoAsset, VideoConfig, VideoJob, VideoPlan, VideoSnapshot, videoMediaUrl, videoStudioConfigure, videoStudioGenerate,
-  videoStudioMarkPublished, videoStudioOpenOutput, videoStudioDeleteRecords, videoStudioReviewText, videoStudioRevise, videoStudioRegenerateCopy, videoStudioScan,
-  editStyles, EditStyle, stylePreset, localScore, suggestTrack, trackMatches, previewVideoTopic, videoStudioStatus, videoStudioStockDownload, videoStudioStockSearch,
+  videoStudioMarkPublished, videoStudioOpenOutput, videoStudioDeleteRecords, videoStudioReviewText, videoStudioRevise, videoStudioRegenerateCopy, videoStudioScan, videoStudioUploadDouyin, videoStudioUploadXiaohongshu, videoStudioXhsLogin, videoStudioXhsAuthCheck,
+  editStyles, EditStyle, stylePreset, previewVideoTopic, videoStudioStatus, videoStudioStockDownload, videoStudioStockSearch,
 } from "@/lib/videoStudio";
 function oversize(job: VideoJob) {
   return job.mailState === "failed" && /附件超限|5\.3\.4|message exceeded/i.test(job.mailNote ?? "");
@@ -28,6 +28,8 @@ const EMPTY_CONFIG: VideoConfig = {
   editMode: "fine", naturalAudio: false, colorMatch: true,
   sourceDir: "", ffmpegPath: "", visionAgentId: null, autoDaily: false, autoSelectAssets: true, autoManageAssets: false, assetPoolTarget: 500, publishTimes: ["10:00", "18:00"],
   topic: "治愈系旅行、天空与沿途人文", durationSeconds: 28, bgmAssetId: null,
+  douyinCliPath: "", douyinCliArgs: "", douyinBgm: "",
+  xhsCliPath: "", xhsCliArgs: "",
 };
 type StudioView = "works" | "assets" | "online" | "settings";
 const views = [
@@ -90,17 +92,22 @@ function QuarkSearch(){
   </section>
 }
 
-function JobCard({ job, drafts, names, audioNames, busy, canMail, onRetry, onSendMail, onDelete, onUpload, onOpen, onCopy, onRegenerateCopy, onPublished, onRevise }: {
+function JobCard({ job, drafts, names, busy, canMail, douyinUploading, xhsUploading, xhsLoginBusy, onRetry, onSendMail, onDelete, onUpload, onUploadDouyin, onUploadXhs, onXhsLogin, onOpen, onCopy, onRegenerateCopy, onPublished, onRevise }: {
   job: VideoJob;
   drafts: Map<string,EditDraft>;
   names: Map<string, string>;
-  audioNames: string[];
   busy: boolean;
   canMail: boolean;
+  douyinUploading: boolean;
+  xhsUploading: boolean;
+  xhsLoginBusy: boolean;
   onRetry: () => void;
   onSendMail: (job: VideoJob) => void;
   onDelete: () => void;
   onUpload: (path: string) => void;
+  onUploadDouyin: (job: VideoJob) => void;
+  onUploadXhs: (job: VideoJob) => void;
+  onXhsLogin: (job: VideoJob) => void;
   onOpen: (path: string) => void;
   onCopy: (job: VideoJob) => void;
   onRegenerateCopy: (job: VideoJob) => void;
@@ -159,10 +166,13 @@ function JobCard({ job, drafts, names, audioNames, busy, canMail, onRetry, onSen
             {job.mailState==="failed" && <Button size="sm" variant="outline" disabled={busy} onClick={onRetry}>{oversize(job)?"压缩副本并发送":"重试投递"}</Button>}
           </div>}
           <div className="flex flex-wrap gap-2 border-t pt-4">
-            {job.outputPath && <Button size="sm" disabled={busy} title="打开小红书创作者页并定位成片，手动选择文件上传" onClick={() => onUpload(job.outputPath!)}><Upload className="h-3.5 w-3.5" />上传小红书</Button>}
+            {job.outputPath && <Button size="sm" variant="outline" disabled={busy || xhsUploading} title="用当前成品视频（与抖音上传版本一致）通过小红书专用会话自动发布；带限频与单次发布防风控保护" onClick={() => onUploadXhs(job)}>{xhsUploading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}{xhsUploading ? "小红书上传中…" : "上传小红书"}</Button>}
+            {job.outputPath && <Button size="sm" variant="ghost" disabled={busy} title="手动打开小红书网页上传页和文件目录" onClick={() => onUpload(job.outputPath!)}>网页手动传</Button>}
+            <Button size="sm" variant="ghost" disabled={busy || xhsLoginBusy || xhsUploading} title="小红书会话过期或换号时点击：弹出登录窗口扫码，更新前端内置的专用浏览器档案（无需手动运行 PowerShell）" onClick={() => onXhsLogin(job)}><LogIn className="h-3.5 w-3.5" />{xhsLoginBusy ? "登录窗口中…" : "小红书登录"}</Button>
+            {job.outputPath && <Button size="sm" variant="outline" disabled={busy || douyinUploading} title="按创作设置中的抖音 CLI 参数模板自动上传视频和文案" onClick={() => onUploadDouyin(job)}>{douyinUploading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}{douyinUploading ? "抖音上传中…" : "上传抖音"}</Button>}
             <Button size="sm" variant="outline" disabled={busy} onClick={() => onCopy(job)}>复制发布文案</Button>
             <Button size="sm" variant="outline" disabled={busy || !job.plan || !!draft} title={draft ? "请先保存或取消剪辑单修改" : "仅重新生成标题、正文和标签"} onClick={() => onRegenerateCopy(job)}><RefreshCw className="h-3.5 w-3.5" />重新生成文案</Button>
-            {canMail && !job.mailState && <Button size="sm" variant="outline" disabled={busy} title="直接附加原始 final.mp4，不重新编码" onClick={() => onSendMail(job)}><Mail className="h-3.5 w-3.5" />发送原片邮件</Button>}
+            {canMail && (!job.mailState || job.mailState === "sent") && <Button size="sm" variant="outline" disabled={busy} title="将当前预览的成品视频（与抖音 BGM 版本一致）直接作为附件发送，不重新编码" onClick={() => onSendMail(job)}><Mail className="h-3.5 w-3.5" />{job.mailState === "sent" ? "换发当前成片邮件" : "发送当前成片邮件"}</Button>}
           </div><div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" disabled={busy || !job.plan || !!job.recycledAssetIds?.length} title={job.recycledAssetIds?.length ? "已用原片已回收，可重新生成文案" : "修改剪辑单并重新导出"} onClick={() => { if (!draft && job.plan) setDraft(structuredClone(job.plan)); requestAnimationFrame(()=>editor.current?.scrollIntoView({block:"nearest"})); }}><Pencil className="h-3.5 w-3.5" />{job.recycledAssetIds?.length ? "原片已回收" : "继续修改"}</Button>
             {job.outputPath && <Button size="sm" variant="ghost" onClick={() => onOpen(job.outputPath!)}><FolderOpen className="h-3.5 w-3.5" />查看文件</Button>}
@@ -171,6 +181,7 @@ function JobCard({ job, drafts, names, audioNames, busy, canMail, onRetry, onSen
           </div>
         </>}
         {job.publishMessage && <p className="mt-3 text-[11px] leading-5 text-muted-foreground">{job.publishMessage}</p>}
+        {job.xhsPublishMessage && <p className={cn("mt-1 text-[11px] leading-5", job.xhsPublishStatus === "publish_failed" ? "text-destructive" : "text-muted-foreground")}>{job.xhsPublishMessage}</p>}
         <div className="flex items-center justify-end border-t pt-2"><Button size="sm" variant="ghost" className="text-xs text-muted-foreground hover:text-destructive" disabled={busy} onClick={onDelete}>删除记录</Button></div>
       </div>
     </div>
@@ -230,7 +241,6 @@ function JobCard({ job, drafts, names, audioNames, busy, canMail, onRetry, onSen
               <span className="shrink-0 font-mono text-primary">{(frames/30).toFixed(2)}s</span>
             </button>)}
           {job.plan.visualReview && <p className="whitespace-pre-wrap leading-5">画面分析 · {job.plan.visualReview}</p>}
-          <p>按成片文案推荐配乐 · 《{localScore(job.title, job.plan.description, audioNames) ?? suggestTrack([job.title, job.plan.description, ...job.plan.tags].join(" "))}》</p>
           {job.plan.bgmReason && <p className="border-t pt-2 leading-5 text-muted-foreground">BGM：{job.plan.bgmReason}</p>}
           {!!job.plan.searchQueries.length && <p className="leading-5 text-muted-foreground">建议补充素材：{job.plan.searchQueries.join(" / ")}</p>}
         </div>}
@@ -260,6 +270,7 @@ export default function VideoStudioPage() {
     scrollArea.current?.scrollTo(0,0);
   }
   const [action, setAction] = useState("load");
+  const [xhsAuthStatus, setXhsAuthStatus] = useState("未检查");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [query, setQuery] = useState("sky landscape travel");
@@ -320,7 +331,6 @@ export default function VideoStudioPage() {
     const timer = window.setInterval(refresh, 600000);
     return () => { active = false; window.clearInterval(timer); };
   }, [loaded, recent]);
-  const audioNames = useMemo(() => assets.filter(a => a.kind === "audio").map(a => a.name), [assets]);
   const names = useMemo(() => new Map(assets.map(asset => [asset.id, asset.name])), [assets]);
   const visuals = assets.filter(asset => asset.kind !== "audio");
   const today = jobs.filter(job => isSameLocalDay(job.createdAt) && job.status === "ready").length;
@@ -368,6 +378,10 @@ export default function VideoStudioPage() {
   }
 
   async function sendMail(job: VideoJob) {
+    if (job.mailState === "sent") {
+      const shortPath = (job.outputPath ?? "").split(/[\\/]/).slice(-2).join("/");
+      if (!window.confirm(`此前已向邮箱投递过这条作品。本次将把当前成品视频（${shortPath}，即抖音 BGM 版本）作为附件重新发送至 ${job.mailTo ?? config.mailAddress}，确认继续？`)) return;
+    }
     setAction(`send-mail:${job.id}`); setError(""); setMessage("");
     try {
       const result = await sendVideoMail(job.id);
@@ -378,21 +392,6 @@ export default function VideoStudioPage() {
     finally { setAction(""); }
   }
 
-  async function chooseMusic() {
-    try {
-      const path = await pickFile({ multiple: false, title: "选择已获授权的音乐文件", filters: [{name:"音频",extensions:["mp3","m4a","flac","wav","aac","ogg","opus"]}] });
-      if (!path || Array.isArray(path)) return;
-      setAction("music"); setError(""); setMessage("");
-      const data = await videoStudioConfigure({...config, musicFile:path, bgmAssetId:"picked-audio"});
-      if (!data.assets.some(a => a.kind === "audio" && a.id === data.config.bgmAssetId)) {
-        apply(await videoStudioConfigure(config));
-        throw new Error("无法读取这份音频，请选择可独立播放、已获授权的文件。");
-      }
-      apply(data);
-      setMessage("已选用本地音乐并保存设置，请保留源文件。");
-    } catch (e) { setError(errText(e)); }
-    finally { setAction(""); }
-  }
   async function chooseSource() {
     try {
       const selected = await pickFile({ directory: true, multiple: false, title: "选择夸克同步/下载文件夹" });
@@ -400,9 +399,10 @@ export default function VideoStudioPage() {
       await save({ sourceDir: selected });
     } catch (e) { setError(errText(e)); }
   }
-  async function chooseExecutable(field: "ffmpegPath", title: string) {
+  async function chooseExecutable(field: "ffmpegPath" | "douyinCliPath", title: string) {
     try {
-      const selected = await pickFile({ multiple: false, title, filters: [{ name: "可执行文件", extensions: ["exe"] }] });
+      const extensions = field === "ffmpegPath" ? ["exe"] : ["exe", "cmd", "bat"];
+      const selected = await pickFile({ multiple: false, title, filters: [{ name: "可执行文件", extensions }] });
       if (!selected || Array.isArray(selected)) return;
       await save({ [field]: selected });
     } catch (e) { setError(errText(e)); }
@@ -469,6 +469,65 @@ export default function VideoStudioPage() {
     } catch (e) { setError(errText(e)); }
     finally { setAction(""); }
   }
+  async function uploadDouyin(job: VideoJob) {
+    if (!snapshot?.config.douyinCliPath?.trim()) {
+      navigate("settings");
+      setError("请先在创作设置中填写并保存抖音 CLI 程序与参数模板");
+      return;
+    }
+    const bgm = (snapshot.config.douyinBgm ?? "").trim();
+    const modeText = bgm ? `在抖音音乐库选「${bgm}」` : "从抖音热门榜自动挑选符合视频画面的 BGM";
+    const repeat = job.publishStatus === "published" ? "该作品已标记为发布，本次会再次上传。" : "";
+    if (!window.confirm(`${repeat}将通过 CLI ${modeText}，去掉原声后上传《${job.title}》到抖音。确认继续？`)) return;
+    setAction(`douyin:${job.id}`); setError(""); setMessage("");
+    try {
+      const result = await videoStudioUploadDouyin(job.id, bgm || undefined);
+      await load(true);
+      if (result.publishStatus === "published") setMessage(result.publishMessage ?? "抖音 CLI 上传完成");
+      else setError(result.publishMessage ?? "抖音上传未完成，请检查作品卡片提示");
+    } catch (e) {
+      await load(true).catch(() => undefined);
+      setError(errText(e));
+    } finally { setAction(""); }
+  }
+
+  async function runXhsUpload(job: VideoJob) {
+    setAction(`xhs:${job.id}`); setError(""); setMessage("");
+    try {
+      const result = await videoStudioUploadXiaohongshu(job.id);
+      await load(true);
+      if (result.xhsPublishStatus === "published") setMessage(result.xhsPublishMessage ?? "小红书上传完成");
+      else setError(result.xhsPublishMessage ?? "小红书上传未完成，请核对作品卡片提示");
+    } catch (e) {
+      await load(true).catch(() => undefined);
+      setError(errText(e));
+    } finally { setAction(""); }
+  }
+  async function uploadXhs(job: VideoJob) {
+    if (!snapshot?.config.xhsCliPath?.trim()) {
+      navigate("settings");
+      setError("请先在创作设置中配置小红书 CLI 并保存");
+      return;
+    }
+    if (!window.confirm(`将使用当前成品视频（与抖音上传版本一致）发布《${job.title}》到小红书。\n\n防风控保护：使用固定持久化浏览器档案、单次点击发布、限频保护（默认间隔 20 分钟 / 每日最多 3 篇），失败不自动连点重试。确认继续？`)) return;
+    await runXhsUpload(job);
+  }
+  async function loginXhs(job?: VideoJob) {
+    setAction(job ? `xhs-login:${job.id}` : "xhs-login"); setError(""); setMessage("");
+    try {
+      const text = await videoStudioXhsLogin();
+      setXhsAuthStatus("登录有效");
+      setMessage(job ? `${text}，现在可点击“上传小红书”继续发布。` : text);
+    } catch (e) { setError(errText(e)); }
+    finally { setAction(""); }
+  }
+  async function checkXhsAuth() {
+    setAction("xhs-check"); setError(""); setXhsAuthStatus("检查中…");
+    try { setXhsAuthStatus(await videoStudioXhsAuthCheck() ? "登录有效" : "已失效或未登录"); }
+    catch (e) { setXhsAuthStatus("检查未完成"); setError(errText(e)); }
+    finally { setAction(""); }
+  }
+
   async function openOutput(path: string) {
     try { await videoStudioOpenOutput(path); } catch (e) { setError(errText(e)); }
   }
@@ -521,8 +580,6 @@ export default function VideoStudioPage() {
     setPage(next);
     scrollArea.current?.scrollTo(0,0);
   }
-  const suggested = suggestTrack(config.topic, config.editStyle);
-  const music=assets.find(a=>a.id===config.bgmAssetId)?.name ?? "山间微光";
   const engine=directors.find(a=>a.id===config.visionAgentId)?.name;
 
   return <div className="studio-shell flex h-full min-w-0 flex-col overflow-hidden">
@@ -563,6 +620,33 @@ export default function VideoStudioPage() {
           <label className="space-y-2 text-xs font-medium">夸克分享链接<Input value={config.quarkShare ?? ""} placeholder="https://pan.quark.cn/s/…" onChange={e=>setConfig({...config,quarkShare:e.target.value.trim()})}/><span className="block text-xs text-muted-foreground">用于素材库中的手动搜索，只读取分享清单。</span></label>
           <label className="space-y-2 text-xs font-medium">FFmpeg 可执行文件<div className="flex gap-2"><Input value={config.ffmpegPath} onChange={e => setConfig({ ...config, ffmpegPath: e.target.value })} placeholder="留空自动查找 PATH，或选择 ffmpeg.exe" /><Button type="button" variant="outline" onClick={() => void chooseExecutable("ffmpegPath", "选择 ffmpeg.exe")}><FolderOpen className="h-4 w-4" /></Button></div><span className={cn("block text-[11px]", snapshot?.ffmpegReady ? "text-emerald-600" : "text-amber-600")}>{snapshot?.ffmpegReady ? snapshot.ffmpegVersion : "未检测到 FFmpeg；请配置 FFmpeg 和 ffprobe。"}</span></label>
         </div>
+        <div className="space-y-3 rounded-lg border p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold">抖音 CLI 自动上传</h3>
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setConfig({ ...config, douyinCliArgs: config.douyinCliArgs?.trim() || 'douyin upload-video --file "{video}" --title "{title}" --desc "{desc}"' })}>填入示例模板</Button>
+          </div>
+          <div className="grid gap-4 xl:grid-cols-2">
+            <label className="space-y-2 font-medium">CLI 可执行文件或命令<div className="flex gap-2"><Input value={config.douyinCliPath ?? ""} onChange={e => setConfig({ ...config, douyinCliPath: e.target.value })} placeholder="PATH 中的命令（如 sau）或 exe/cmd 路径" /><Button type="button" variant="outline" onClick={() => void chooseExecutable("douyinCliPath", "选择抖音 CLI 可执行文件")}><FolderOpen className="h-4 w-4" /></Button></div></label>
+            <label className="space-y-2 font-medium">抖音 BGM 关键词（留空自动选热门榜）<Input value={config.douyinBgm ?? ""} onChange={e => setConfig({ ...config, douyinBgm: e.target.value })} placeholder="留空：从抖音热门榜匹配符合视频的 BGM" /><span className="block text-[11px] text-muted-foreground">留空时自动拉取抖音热门榜前几十首，按视频标题、正文画面意象和标签挑选最契合的一首；填写具体歌名则按指定曲目选择。选好后下载平台官方 BGM 音频替换原声上传，并挂上平台音乐标签。</span></label>
+            <label className="space-y-2 font-medium xl:col-span-2">参数模板<textarea rows={2} className="w-full rounded-md border bg-background px-3 py-2 font-mono text-xs leading-5" value={config.douyinCliArgs ?? ""} onChange={e => setConfig({ ...config, douyinCliArgs: e.target.value })} placeholder={'"C:\\Users\\54229\\tools\\douyin-upload-cli\\douyin_upload_cli.py" --account main --file "{video}" --title "{title}" --desc "{body}" --tags "{tags}" --bgm "{bgm}" --headed'} /></label>
+          </div>
+          <p className="text-[11px] leading-5 text-muted-foreground">说明：抖音网页版的“添加音乐”官方只改底部音乐标签、不改音轨，因此配套 CLI 在平台选曲后取该曲官方音频，用 FFmpeg 在临时副本里去掉原声再上传（本地原片不改）。保存设置后点“上传抖音”触发。占位符：{"{video}"} 成片 MP4、{"{title}"} 标题、{"{body}"} 纯正文（不含标签和来源）、{"{bgm}"} 抖音 BGM 关键词、{"{desc}"} 正文与标签、{"{caption}"} 标题加完整正文、{"{tags}"} 逗号分隔标签（不带 #）、{"{cover}"} 封面路径。含空格内容请用双引号包住占位符。命令不经过 shell 直接执行；需提前登录抖音。退出码 0 记为已发布，15 分钟超时自动终止。</p>
+        </div>
+        <div className="space-y-3 rounded-lg border p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold">小红书账号与 CLI</h3>
+            <span className={cn("rounded-md px-2 py-1 text-[11px]", xhsAuthStatus === "登录有效" ? "bg-emerald-500/10 text-emerald-600" : xhsAuthStatus === "已失效或未登录" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>登录状态：{xhsAuthStatus}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={busy || action === "xhs-check"} onClick={() => void loginXhs()}><LogIn className="h-3.5 w-3.5" />{action === "xhs-login" ? "登录窗口中…" : "扫码登录 / 重新登录小红书"}</Button>
+            <Button type="button" size="sm" variant="ghost" disabled={busy || action === "xhs-check"} onClick={() => void checkXhsAuth()}>{action === "xhs-check" ? "检查中…" : "检查登录状态"}</Button>
+            <span className="text-[11px] text-muted-foreground">无需手动运行 PowerShell：自动打开专用 Chrome 档案扫码登录，更新同一套浏览器档案。</span>
+          </div>
+          <div className="grid gap-3 xl:grid-cols-2">
+            <label className="space-y-1 font-medium">小红书 CLI 程序<Input value={config.xhsCliPath ?? ""} onChange={e => setConfig({ ...config, xhsCliPath: e.target.value })} placeholder="python.exe 路径" /></label>
+            <label className="space-y-1 font-medium">小红书参数模板<textarea rows={2} className="w-full rounded-md border bg-background px-3 py-1.5 font-mono text-xs leading-5" value={config.xhsCliArgs ?? ""} onChange={e => setConfig({ ...config, xhsCliArgs: e.target.value })} placeholder={'"...\\xhs_upload_cli.py" --file "{video}" --title "{title}" --desc "{body}" --tags "{tags}"'} /></label>
+          </div>
+        </div>
         <h3 className="border-t pt-4 text-sm font-semibold">排程与成片</h3>        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className="space-y-2 text-xs font-medium">第一条（北京时间）<Input type="time" value={config.publishTimes[0]} onChange={e => setConfig({ ...config, publishTimes: [e.target.value, config.publishTimes[1]] })} /></label>
           <label className="space-y-2 text-xs font-medium">第二条（北京时间）<Input type="time" value={config.publishTimes[1]} onChange={e => setConfig({ ...config, publishTimes: [config.publishTimes[0], e.target.value] })} /></label>
@@ -582,7 +666,7 @@ export default function VideoStudioPage() {
           </div>
           </div>
           <label className="space-y-2 text-xs font-medium">目标时长<FieldSelect className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={config.durationSeconds} onChange={e => setConfig({ ...config, durationSeconds: Number(e.target.value) })}>{[7, 8, 9, 10, 12, 13, 15, 17, 20, 28, 35, 45, 60].map(value => <option key={value} value={value}>约 {value} 秒</option>)}</FieldSelect></label>
-          <label className="space-y-2 text-xs font-medium">连续 BGM（授权音频）<FieldSelect className="h-9 w-full rounded-md border bg-background px-3 text-xs" value={config.bgmAssetId ?? ""} disabled={busy} onChange={e => void save({ bgmAssetId: e.target.value || null })}><option value="">内置原创 · 山间微光</option>{assets.filter(asset => asset.kind === "audio").map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {formatDuration(asset.duration)}</option>)}</FieldSelect><span className="block text-[11px] text-muted-foreground">音乐连续播放，片尾淡出。自动制作时长受音乐和可用镜头长度限制。</span></label>
+          <div className="space-y-1 text-xs"><strong>离线配乐 · 内置《山间微光》</strong><p className="text-muted-foreground">已取消在线配乐，不再请求 Openverse 等网络曲库。制作、拆条和重剪离线使用内置原创配乐《山间微光》（若配置中已选素材库仍存在的本地音频则沿用该音频），连续播放、片尾淡出并保留节拍对齐，不会再因在线搜曲失败中断出片。</p></div>
         </div>
         <fieldset className="space-y-3 rounded-lg border p-3 text-xs">
           <legend className="px-1 font-medium">剪辑方式</legend>
@@ -605,31 +689,6 @@ export default function VideoStudioPage() {
           </FieldSelect>
           <span className="block text-muted-foreground">启用后，每次制作会将候选镜头缩略图和主题发给所选模型服务，分析人物动作、景观、主体位置和叙事顺序。失败时自动使用本地方案。手动扫描或制作时刷新本地索引。扫描只更新索引，不下载云端文件，也不会删除原片或历史成片。</span>
         </label>
-        <div className="space-y-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2"><strong>汽水音乐</strong>
-            <Button size="sm" variant="outline" onClick={() => void tauri.openReader("https://qishui.douyin.com/", "汽水音乐官网")}>官方下载入口 ↗</Button>
-            <Button size="sm" disabled={busy || !config.sourceDir} onClick={() => void chooseMusic()}>选择已下载音频</Button>
-          </div>
-          <p>制作前推荐 · 《{suggested}》　当前配乐 · {music}</p>
-          <p className="text-muted-foreground">KK.Dai 作品标签有《空白》《Cry For Me》《卡农tome》，Hope.bo 有《我会翻过那座山坡》。《幻听》来自 Dreamboat 作品评论，待核实。其余为选曲建议，版本请自行核对。本地候选按文件名匹配，使用前请确认授权。切换风格保留当前音乐。</p>
-          <div className="flex flex-wrap gap-2">{[
-            ["空白","https://www.douyin.com/video/7372193026698956032"],
-            ["幻听","https://www.douyin.com/video/7690926427165009763"],
-            ["我会翻过那座山坡","https://www.douyin.com/video/7711963728477020081"],
-            ["卡农tome","https://www.douyin.com/video/7706870701978503119"],
-            ["心里人梦里见","https://m.douyin.com/qishui/playlist/7480828974420084736"],
-            ["One Summer’s Day","https://qishui.douyin.com/"],
-            ["Cry For Me","https://www.douyin.com/video/7460819861669825826"]
-          ].sort(([a],[b]) => Number(b===suggested)-Number(a===suggested)).map(([song,url]) => {
-            const matches=assets.filter(a => a.kind==="audio" && trackMatches(a.name,song));
-            return <div key={song} className="flex flex-wrap items-center gap-1">
-              <Button size="sm" variant="outline" onClick={() => void tauri.openReader(url, song)}>{song} ↗</Button>
-              {!matches.length && <span className="text-muted-foreground">素材库未匹配</span>}
-              {matches.map(match => <Button key={match.id} size="sm" disabled={busy || config.bgmAssetId===match.id}
-                onClick={()=>void save({bgmAssetId:match.id})}>{config.bgmAssetId===match.id?"已选":"选用"} · {match.name}</Button>)}
-            </div>
-          })}</div>
-        </div>
         <label className="flex items-start gap-3 rounded-lg border p-3"><FieldInput type="checkbox" className="mt-1 accent-primary" checked={config.autoSelectAssets} onChange={e => setConfig({ ...config, autoSelectAssets: e.target.checked })} /><span><span className="block text-xs font-medium">自动选择素材</span><span className="mt-1 block text-[11px] leading-5 text-muted-foreground">按主题和使用记录筛选画面。关闭后只从手动勾选的素材中选镜。</span></span></label>
         <div className="grid gap-3 rounded-lg border p-3 lg:grid-cols-[1fr_180px]">
           <label className="flex items-start gap-3"><FieldInput type="checkbox" className="mt-1 accent-primary" checked={config.autoManageAssets} onChange={e => setConfig({ ...config, autoManageAssets: e.target.checked })} /><span><span className="block text-xs font-medium">自定义自动选片范围</span><span className="mt-1 block text-[11px] leading-5 text-muted-foreground">在优先级最高的画面中轮换抽取最多 36 份做分析。完整索引仍可搜索、手动选片和重新剪辑。</span></span></label>
@@ -723,9 +782,6 @@ export default function VideoStudioPage() {
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>{
                   setSeries({asset,parts:(asset.duration??0)>=36?3:2,place:""});
                 }}>拆成多条</Button>}
-              {asset.kind==="audio" && scope!=="removed" && <Button type="button" size="sm" variant={config.bgmAssetId===asset.id?"secondary":"outline"} disabled={busy} onClick={()=>void save({bgmAssetId:asset.id})}>
-                {config.bgmAssetId===asset.id?<Check className="h-3.5 w-3.5"/>:<Music2 className="h-3.5 w-3.5"/>}{config.bgmAssetId===asset.id?"当前 BGM":"设为 BGM"}
-              </Button>}
               {asset.kind!=="audio" && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={e=>{
                 e.preventDefault();e.stopPropagation();
                 const entry=catalog[asset.id]??{alias:"",group:"",removed:false};
@@ -749,7 +805,7 @@ export default function VideoStudioPage() {
         <PlainButton className="studio-summary w-full rounded-xl border bg-card text-left hover:border-primary/50" onClick={()=>navigate("settings")}>
           {[
             ["下期创作主题",idea?.[0] ?? "正在获取天气和星座运势…"],["目标时长",config.durationSeconds+" 秒"],
-            ["镜头分析",config.visionAgentId === "minimax-m4" ? "MiniMax Code · M4" : config.visionAgentId ? "Kimi · "+(engine || "视频") : "本地分析"],["背景音乐",music]
+            ["镜头分析",config.visionAgentId === "minimax-m4" ? "MiniMax Code · M4" : config.visionAgentId ? "Kimi · "+(engine || "视频") : "本地分析"],["背景音乐","本地离线配乐"]
           ].map(([label,value])=><span key={label} className="min-w-0"><span className="text-xs text-muted-foreground">{label}</span><span className="mt-1 block break-words text-sm font-medium" title={value}>{value}</span>{label==="下期创作主题" && idea && <span className="mt-1 block text-xs leading-5 text-muted-foreground">{idea[1]}</span>}</span>)}
         </PlainButton>
         {!job && action!=="load" && <section className="rounded-xl border border-dashed bg-card px-4 py-16 text-center">
@@ -759,7 +815,7 @@ export default function VideoStudioPage() {
           <Button variant="outline" onClick={()=>navigate(visuals.length?"assets":"settings")}>{visuals.length?"查看素材":"配置素材目录"}</Button>
         </section>}
         {job && <div className="studio-layout">
-          <JobCard onRetry={()=>void retryMail(job)} onSendMail={item => void sendMail(item)} key={job.id} drafts={drafts.current} job={job} names={names} audioNames={audioNames} busy={busy} canMail={verified && !!config.mailEnabled && !!job.outputPath} onUpload={path => void openUpload(path)} onDelete={() => void deleteRecords(job.id)} onOpen={path => void openOutput(path)} onCopy={item => void publish(item)} onRegenerateCopy={item => void regenerateCopy(item)} onPublished={item => void markPublished(item)} onRevise={(item, plan) => revise(item, plan)} />
+          <JobCard onRetry={()=>void retryMail(job)} onSendMail={item => void sendMail(item)} key={job.id} drafts={drafts.current} job={job} names={names} busy={busy} canMail={verified && !!config.mailEnabled && !!job.outputPath} douyinUploading={action === `douyin:${job.id}`} xhsUploading={action === `xhs:${job.id}`} xhsLoginBusy={action.startsWith("xhs-login")} onUpload={path => void openUpload(path)} onUploadDouyin={item => void uploadDouyin(item)} onUploadXhs={item => void uploadXhs(item)} onXhsLogin={item => void loginXhs(item)} onDelete={() => void deleteRecords(job.id)} onOpen={path => void openOutput(path)} onCopy={item => void publish(item)} onRegenerateCopy={item => void regenerateCopy(item)} onPublished={item => void markPublished(item)} onRevise={(item, plan) => revise(item, plan)} />
           <aside className="min-w-0 rounded-xl border bg-card p-3">
             <div className="mb-2 flex items-center justify-between pl-1"><h2 className="text-sm font-semibold">作品记录</h2><Button size="sm" variant="ghost" className="text-xs text-muted-foreground hover:text-destructive" disabled={busy} onClick={()=>void deleteRecords(null)}>清空记录</Button></div>
             <div className="studio-history space-y-2">

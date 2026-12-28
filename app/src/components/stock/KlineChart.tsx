@@ -22,6 +22,7 @@ import { CanvasRenderer } from "echarts/renderers";
 import type { EChartsOption } from "echarts";
 import { computeAll, toPairs } from "@/lib/indicators";
 import { scalePx, useUiScaleValue } from "@/lib/uiScale";
+import { useIsDark } from "@/lib/useIsDark";
 import { DOWN, UP, fixed, volumeText } from "@/lib/format";
 import type { Candle } from "@/types";
 
@@ -44,7 +45,7 @@ export type SubIndicator = "macd" | "kdj" | "rsi";
 
 const SUB_TITLE: Record<SubIndicator, string> = { macd: "MACD(12,26,9)", kdj: "KDJ(9,3,3)", rsi: "RSI(6,12,24)" };
 
-const MA_COLORS = ["#e8b339", "#4a9eff", "#c05be0", "#37c2d0"];
+export const MA_COLORS = ["#e8b339", "#4a9eff", "#c05be0", "#37c2d0"];
 
 export interface TradeMarker {
   date: string;
@@ -70,6 +71,7 @@ export function KlineChart({ candles, sub, showBoll, showBbi = false, showMa = t
   const chart = useRef<echarts.ECharts | null>(null);
   // 图表里的字号和边距是 px，得跟着全局缩放自己换算
   const scale = useUiScaleValue();
+  const dark = useIsDark();
 
   useEffect(() => {
     if (!ref.current) return;
@@ -88,8 +90,8 @@ export function KlineChart({ candles, sub, showBoll, showBbi = false, showMa = t
       chart.current?.clear();
       return;
     }
-    chart.current.setOption(buildOption(candles, sub, showBoll, showBbi, showMa, tradeMarkers, costPrice, scale), true);
-  }, [candles, sub, showBoll, showBbi, showMa, tradeMarkers, costPrice, scale]);
+    chart.current.setOption(buildOption(candles, sub, showBoll, showBbi, showMa, tradeMarkers, costPrice, scale, dark), true);
+  }, [candles, sub, showBoll, showBbi, showMa, tradeMarkers, costPrice, scale, dark]);
 
   return <div ref={ref} className="h-full w-full" />;
 }
@@ -102,9 +104,13 @@ function buildOption(
   showMa: boolean,
   tradeMarkers: TradeMarker[],
   costPrice: number | undefined,
-  scale: number
+  scale: number,
+  dark: boolean
 ): EChartsOption {
   const s = (px: number) => scalePx(px, scale);
+  const axisColor = dark ? "#8b93a7" : "#6b7280";
+  const lineColor = dark ? "#3b4152" : "#d1d5db";
+  const splitColor = dark ? "#262b38" : "#eceef2";
   const dates = candles.map((c) => c.date);
   // ECharts 蜡烛图的数据顺序是 [开, 收, 低, 高]
   const ohlc = candles.map((c) => [c.open, c.close, c.low, c.high]);
@@ -164,8 +170,8 @@ function buildOption(
         show: true,
         formatter: `持仓成本 ${fixed(costPrice)}`,
         position: "insideEndTop",
-        color: "#f7c873",
-        backgroundColor: "rgba(22,26,35,0.88)",
+        color: dark ? "#f7c873" : "#b45309",
+        backgroundColor: dark ? "rgba(22,26,35,0.88)" : "rgba(255,255,255,0.94)",
         padding: [s(2), s(4)],
         fontSize: s(10),
       },
@@ -235,7 +241,7 @@ function buildOption(
       left: s(60),
       itemWidth: s(14),
       itemHeight: s(2),
-      textStyle: { color: "#8b93a7", fontSize: s(11) },
+      textStyle: { color: axisColor, fontSize: s(11) },
       data: [
         ...(showMa ? ["MA5", "MA10", "MA20", "MA60"] : []),
         ...(showBbi ? ["BBI"] : []),
@@ -245,9 +251,9 @@ function buildOption(
     tooltip: {
       trigger: "axis",
       axisPointer: { type: "cross" },
-      backgroundColor: "rgba(22,26,35,0.94)",
-      borderColor: "#3b4152",
-      textStyle: { color: "#e6e9f0", fontSize: s(12) },
+      backgroundColor: dark ? "rgba(22,26,35,0.94)" : "rgba(255,255,255,0.96)",
+      borderColor: lineColor,
+      textStyle: { color: dark ? "#e6e9f0" : "#1f2937", fontSize: s(12) },
       formatter: (params: unknown) => {
         if (!Array.isArray(params)) {
           const trade = (params as { data?: { trade?: TradeMarker } }).data?.trade;
@@ -302,34 +308,34 @@ function buildOption(
       },
     },
     grid: [
-      { ...gridBase, top: s(24), height: "50%" },
-      { ...gridBase, top: "62%", height: "12%" },
-      { ...gridBase, top: "77%", height: "16%" },
+      { ...gridBase, top: s(28), height: "49%" },
+      { ...gridBase, top: "60%", height: "13%" },
+      { ...gridBase, top: "76%", height: "17%" },
     ],
     xAxis: [
-      { type: "category", data: dates, gridIndex: 0, axisLine: { lineStyle: { color: "#3b4152" } }, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } },
-      { type: "category", data: dates, gridIndex: 1, axisLine: { lineStyle: { color: "#3b4152" } }, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } },
-      { type: "category", data: dates, gridIndex: 2, axisLine: { lineStyle: { color: "#3b4152" } }, axisLabel: { color: "#8b93a7", fontSize: s(10) }, axisTick: { show: false }, splitLine: { show: false } },
+      { type: "category", data: dates, gridIndex: 0, axisLine: { lineStyle: { color: lineColor } }, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } },
+      { type: "category", data: dates, gridIndex: 1, axisLine: { lineStyle: { color: lineColor } }, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } },
+      { type: "category", data: dates, gridIndex: 2, axisLine: { lineStyle: { color: lineColor } }, axisLabel: { color: axisColor, fontSize: s(10) }, axisTick: { show: false }, splitLine: { show: false } },
     ],
     yAxis: [
-      { scale: true, gridIndex: 0, position: "right", axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: "#8b93a7", fontSize: s(10) }, splitLine: { lineStyle: { color: "#262b38" } } },
-      { scale: true, gridIndex: 1, position: "right", axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: "#8b93a7", fontSize: s(10) }, name: "量", nameTextStyle: { color: "#8b93a7", fontSize: s(10) } },
-      { scale: true, gridIndex: 2, position: "right", axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: "#262b38" } }, axisLabel: { color: "#8b93a7", fontSize: s(10) }, name: SUB_TITLE[sub], nameTextStyle: { color: "#8b93a7", fontSize: s(10), align: "right" } },
+      { scale: true, gridIndex: 0, position: "right", axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: axisColor, fontSize: s(10) }, splitLine: { lineStyle: { color: splitColor } } },
+      { scale: true, gridIndex: 1, position: "right", splitNumber: 2, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: axisColor, fontSize: s(10), formatter: (v: number) => (v >= 1e4 ? `${(v / 1e4).toFixed(0)}万` : String(v)) } },
+      { scale: true, gridIndex: 2, position: "right", splitNumber: 2, axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: splitColor } }, axisLabel: { color: axisColor, fontSize: s(10) }, name: SUB_TITLE[sub], nameGap: s(6), nameTextStyle: { color: axisColor, fontSize: s(10), align: "right", verticalAlign: "top" } },
     ],
     dataZoom: [
-      { type: "inside", xAxisIndex: [0, 1, 2], start: 60, end: 100 },
+      { type: "inside", xAxisIndex: [0, 1, 2], start: 72, end: 100 },
       {
         type: "slider",
         xAxisIndex: [0, 1, 2],
         bottom: s(4),
         height: s(16),
-        start: 60,
+        start: 72,
         end: 100,
-        borderColor: "#3b4152",
+        borderColor: lineColor,
         backgroundColor: "transparent",
         fillerColor: "rgba(74,158,255,0.12)",
         handleStyle: { color: "#4a9eff" },
-        textStyle: { color: "#8b93a7", fontSize: s(10) },
+        textStyle: { color: axisColor, fontSize: s(10) },
       },
     ],
     series,

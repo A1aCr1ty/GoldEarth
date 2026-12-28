@@ -73,7 +73,7 @@ pub fn validate_plan(
         .take(8)
         .collect();
     plan.bgm_asset_id = None;
-    plan.bgm_reason = "等待绑定用户选定的授权音频，由FFmpeg连续配乐".into();
+    plan.bgm_reason = "等待在线匹配 CC0 配乐".into();
     plan.search_queries = plan
         .search_queries
         .iter()
@@ -107,7 +107,7 @@ pub fn apply_bgm(
 
 async fn sample(
     cfg: &VideoConfig,
-    asset: &VideoAsset,
+    path: &str,
     start: f64,
     seconds: f64,
     filters: &[&str],
@@ -118,7 +118,7 @@ async fn sample(
         cmd.arg("-ss").arg(start.to_string());
     }
     cmd.arg("-i")
-        .arg(&asset.path)
+        .arg(path)
         .arg("-t")
         .arg(seconds.to_string())
         .args(filters)
@@ -192,41 +192,15 @@ fn local_copy(topic: &str, previous_titles: &[String]) -> (String, String, Vec<S
         .chars()
         .take(8)
         .collect::<String>();
-    let options = vec![
-        (
-            format!("{motif}散记"),
-            format!("远景铺开，近处有了细节。{motif}在光影里明明灭灭，像一页被风翻动的旅行手记。"),
-        ),
-        (
-            format!("路过{motif}"),
-            format!(
-                "{motif}落在画面中，光也落在沿途。没有安排盛大的情节，只记录这一刻真实的颜色。"
-            ),
-        ),
-        (
-            format!("{motif}，恰好入镜"),
-            format!("从一处光影到另一处光影，{motif}时远时近。画面之外，是还没有走完的路。"),
-        ),
-        (
-            format!("在{motif}里停留"),
-            format!("一帧留白，一帧人间。{motif}从眼前缓缓经过，把寻常时刻衬得清澈。"),
-        ),
-        (
-            format!("一帧{motif}"),
-            format!("镜头收下{motif}，也收下沿途细小的声响。待画面渐暗，余意仍停在原地。"),
-        ),
-        (
-            format!("{motif}的留白"),
-            format!("路向前延伸，{motif}在身后慢慢远去。留下这几秒，给匆匆的日子一道柔软的折痕。"),
-        ),
-        (
-            format!("此程有{motif}"),
-            format!("不追赶下一处风景，先看{motif}如何在光里舒展。平凡的片刻，也有自己的韵律。"),
-        ),
-        (
-            format!("与{motif}相逢"),
-            format!("沿途的轮廓渐渐清晰，{motif}成了这一页的主线。其余的话，交给画面慢慢说。"),
-        ),
+    let options = [
+        (format!("{motif}散记"), format!("起初只想看一眼{motif}。看完又按了回放，这次，想看看刚才漏掉了什么。")),
+        (format!("{motif}，慢一点"), format!("看{motif}的时候，心里还在赶时间。看到后来，倒希望这几秒再长一点。")),
+        (format!("关于{motif}的小问题"), format!("说起{motif}，你会先想起哪一帧？我选了半天，又改了主意。")),
+        (format!("舍不得剪掉的{motif}"), format!("剪到{motif}，忽然有点舍不得。多留一秒吧，就一秒。")),
+        (format!("{motif}放映中"), format!("给{motif}配句话，写了又删。好吧，今天让眼睛忙一点。")),
+        (format!("暂停在{motif}"), format!("看完{motif}，有点意犹未尽。想把最喜欢的那一帧，单独存起来。")),
+        (format!("{motif}的片刻"), format!("留一小段时间给{motif}。心里那些排着队要做的事，先让它们等一等。")),
+        (format!("从头看{motif}"), format!("第一次看{motif}，好奇接下来会怎样。第二次看，最喜欢的却是开头。")),
     ];
     let recent: std::collections::HashSet<String> = previous_titles
         .iter()
@@ -265,15 +239,9 @@ pub async fn create_plan(
     topic: &str,
     usage: &HashMap<String, super::library::Usage>,
 ) -> Result<VideoPlan, String> {
-    let music = assets
-        .iter()
-        .find(|a| a.kind == AssetKind::Audio && Some(&a.id) == cfg.bgm_asset_id.as_ref())
-        .ok_or("请选择授权音乐")?;
-    let target = (cfg.duration_seconds as f64).min(music.duration.unwrap_or_default());
-    if target < 1. {
-        return Err("音乐太短".into());
-    }
-    let energy = music_energy(cfg, music, target).await?;
+    let target = cfg.duration_seconds as f64;
+    // Choose the soundtrack after visual review, then align the finished sequence.
+    let energy: Vec<f64> = Vec::new();
     let mut shots = Vec::new();
     for asset in assets
         .iter()
@@ -294,7 +262,7 @@ pub async fn create_plan(
         };
         let raw = sample(
             cfg,
-            asset,
+            &asset.path,
             base,
             24.,
             &["-an", "-vf", filter, "-pix_fmt", "gray", "-f", "rawvideo"],
@@ -425,10 +393,20 @@ fn styled_seconds(style: EditStyle, progress: f64, index: usize, base: f64) -> f
         EditStyle::Sunset => 10.,
         EditStyle::Moments if index == 0 => 2.,
         EditStyle::Moments => [0.8, 0.9, 0.7, 0.8][index % 4],
-        EditStyle::Vista if progress < 0.25 => 1.8,
-        EditStyle::Vista if progress < 0.8 => 1.35,
-        EditStyle::Vista => 2.,
+        EditStyle::Vista if index == 0 => 2.1,
+        EditStyle::Vista if progress < 0.75 => [1.7, 1.2, 1.2][(index - 1) % 3],
+        EditStyle::Vista => 2.2,
     }
+}
+
+#[test]
+fn vista_groups_short_cuts_between_longer_views() {
+    let hold = |i, progress| styled_seconds(EditStyle::Vista, progress, i, 1.);
+    assert!(hold(0, 0.) > hold(1, 0.2));
+    assert!(hold(1, 0.2) > hold(2, 0.3));
+    assert_eq!(hold(2, 0.3), hold(3, 0.4));
+    assert!(hold(4, 0.5) > hold(3, 0.4));
+    assert!(hold(5, 0.8) > hold(4, 0.5));
 }
 
 fn min_hold(style: EditStyle) -> f64 {
@@ -770,9 +748,9 @@ fn fine_cut(
     (clips, elapsed, score)
 }
 
-async fn music_energy(
+pub(super) async fn music_energy(
     cfg: &VideoConfig,
-    music: &VideoAsset,
+    music: &str,
     target: f64,
 ) -> Result<Vec<f64>, String> {
     let pcm = sample(
@@ -798,19 +776,10 @@ async fn music_energy(
 }
 
 // Move a boundary without changing the length of the sequence or extending a source.
-pub async fn sync_order(cfg: &VideoConfig, assets: &[VideoAsset], plan: &mut VideoPlan) {
+pub fn sync_order(cfg: &VideoConfig, assets: &[VideoAsset], plan: &mut VideoPlan, energy: &[f64]) {
     if cfg.edit_mode == EditMode::Quick || matches!(cfg.edit_style, EditStyle::Sunset | EditStyle::Moments) {
         return;
     }
-    let Some(music) = assets
-        .iter()
-        .find(|a| Some(&a.id) == cfg.bgm_asset_id.as_ref())
-    else {
-        return;
-    };
-    let Ok(energy) = music_energy(cfg, music, cfg.duration_seconds as f64).await else {
-        return;
-    };
     let mut cursor = 0.;
     for i in 1..plan.clips.len() {
         let (left, right) = plan.clips.split_at_mut(i);
@@ -819,7 +788,7 @@ pub async fn sync_order(cfg: &VideoConfig, assets: &[VideoAsset], plan: &mut Vid
         let da = a.end_seconds - a.start_seconds;
         let db = b.end_seconds - b.start_seconds;
         let at = cursor + da;
-        let shift = (cut_at(&energy, at) * 30.).round() / 30. - at;
+        let shift = (cut_at(energy, at) * 30.).round() / 30. - at;
         let cap = |c: &VideoClip| {
             assets
                 .iter()

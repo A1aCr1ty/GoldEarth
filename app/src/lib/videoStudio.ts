@@ -25,6 +25,11 @@ export interface VideoConfig {
   durationSeconds: number;
   musicFile?: string | null;
   bgmAssetId: string | null;
+  douyinCliPath?: string;
+  douyinCliArgs?: string;
+  douyinBgm?: string;
+  xhsCliPath?: string;
+  xhsCliArgs?: string;
 }
 
 export interface VideoAsset {
@@ -94,6 +99,8 @@ export interface VideoJob {
   publishStatus: "not_ready" | "ready" | "editor" | "uploading" | "review" | "publishing" | "verification" | "unknown" | "publish_failed" | "published";
   publishMessage: string | null;
   publishedAt: string | null;
+  xhsPublishStatus?: string;
+  xhsPublishMessage?: string | null;
 }
 
 export interface VideoSnapshot {
@@ -146,14 +153,18 @@ export const videoStudioDeleteRecords = (jobId: string | null) => invoke<void>("
 export const videoStudioReviewText = (jobId: string) => invoke<string>("video_studio_review_text", { jobId });
 export const videoStudioMarkPublished = (jobId: string) => invoke<VideoJob>("video_studio_mark_published", { jobId });
 export const videoStudioOpenOutput = (path: string) => invoke<void>("video_studio_open_output", { path });
+export const videoStudioUploadDouyin = (jobId: string, bgm?: string) => invoke<VideoJob>("video_studio_upload_douyin", { jobId, bgm: bgm ?? null });
+export const videoStudioUploadXiaohongshu = (jobId: string) => invoke<VideoJob>("video_studio_upload_xiaohongshu", { jobId });
+export const videoStudioXhsLogin = () => invoke<string>("video_studio_xhs_login");
+export const videoStudioXhsAuthCheck = () => invoke<boolean>("video_studio_xhs_auth_check");
 
 export function jobStatusLabel(job: Pick<VideoJob, "status" | "publishStatus">) {
   if (job.status === "failed") return "制作失败";
   if (job.status === "planning") return "本地分析画面与音乐";
   if (job.status === "rendering") return "本地合成完整成片中";
   if (job.status === "queued") return "等待制作";
-  if (job.publishStatus === "published") return "已确认发布";
-  if (job.publishStatus === "uploading") return "小红书上传中";
+  if (job.publishStatus === "published") return "已发布";
+  if (job.publishStatus === "uploading") return "视频上传中";
   if (job.publishStatus === "publishing") return "发布结果核验中";
   if (job.publishStatus === "verification") return "等待小红书扫码验证";
   if (job.publishStatus === "unknown") return "发布结果待核对";

@@ -166,7 +166,7 @@ fn attachment(path: &Path) -> Result<Vec<u8>, String> {
     fs::read(path).map_err(|_| "读取原画质成片失败".into())
 }
 
-fn is_job_output(root: &Path, path: &Path, job_id: &str) -> bool {
+pub(crate) fn is_job_output(root: &Path, path: &Path, job_id: &str) -> bool {
     if !path.starts_with(root)
         || path.file_name().and_then(|name| name.to_str()) != Some("final.mp4")
     {
@@ -281,7 +281,7 @@ async fn deliver(
     let label = if compact {
         "邮件压缩副本，本地原片未修改"
     } else {
-        "原始成片 final.mp4"
+        "当前成品视频 final.mp4（与当前预览一致）"
     };
     let body = format!(
         "{}\n\n{}\n\n附件为{label}（{:.1} MB），供平台二次剪辑。请在发布前核对画面、音乐授权与内容标识。",
@@ -336,7 +336,7 @@ async fn deliver_and_record(
                 if compact {
                     "邮件压缩副本"
                 } else {
-                    "原画质附件"
+                    "当前成片附件"
                 },
                 size as f64 / 1e6,
                 chrono::Local::now().format("%m-%d %H:%M")
@@ -373,8 +373,12 @@ pub async fn video_studio_send_mail(app: AppHandle, job_id: String) -> Result<Vi
     }
     let mut job = store::jobs(&app)
         .into_iter()
-        .find(|job| job.id == job_id && job.status == "ready" && job.mail_state.is_none())
-        .ok_or("仅可为尚未投递的完整成片手动发送邮件")?;
+        .find(|job| {
+            job.id == job_id
+                && job.status == "ready"
+                && !matches!(job.mail_state.as_deref(), Some("sending" | "pending"))
+        })
+        .ok_or("作品不存在或邮件正在投递中")?;
     job.mail_to = Some(cfg.mail_address.clone());
     job.mail_state = Some("pending".into());
     deliver_and_record(&app, &cfg, job, false).await

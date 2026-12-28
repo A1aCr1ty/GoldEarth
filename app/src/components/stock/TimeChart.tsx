@@ -12,6 +12,7 @@ import { CanvasRenderer } from "echarts/renderers";
 import type { EChartsOption } from "echarts";
 import { DOWN, UP, fixed, volumeText } from "@/lib/format";
 import { scalePx, useUiScaleValue } from "@/lib/uiScale";
+import { useIsDark } from "@/lib/useIsDark";
 import type { Trend } from "@/types";
 
 echarts.use([LineChart, BarChart, GridComponent, TooltipComponent, AxisPointerComponent, DataZoomComponent, CanvasRenderer]);
@@ -21,6 +22,7 @@ export function TimeChart({ trend }: { trend: Trend | null }) {
   const chart = useRef<echarts.ECharts | null>(null);
   // 图表里的字号和边距是 px，得跟着全局缩放自己换算
   const scale = useUiScaleValue();
+  const dark = useIsDark();
 
   useEffect(() => {
     if (!ref.current) return;
@@ -39,14 +41,17 @@ export function TimeChart({ trend }: { trend: Trend | null }) {
       chart.current?.clear();
       return;
     }
-    chart.current.setOption(build(trend, scale), true);
-  }, [trend, scale]);
+    chart.current.setOption(build(trend, scale, dark), true);
+  }, [trend, scale, dark]);
 
   return <div ref={ref} className="h-full w-full" />;
 }
 
-function build(trend: Trend, scale: number): EChartsOption {
+function build(trend: Trend, scale: number, dark: boolean): EChartsOption {
   const s = (px: number) => scalePx(px, scale);
+  const axisColor = dark ? "#8b93a7" : "#6b7280";
+  const lineColor = dark ? "#3b4152" : "#d1d5db";
+  const splitColor = dark ? "#262b38" : "#eceef2";
   const times = trend.points.map((p) => p.time);
   const prices = trend.points.map((p) => p.price);
   const avgs = trend.points.map((p) => p.avgPrice);
@@ -71,9 +76,9 @@ function build(trend: Trend, scale: number): EChartsOption {
     tooltip: {
       trigger: "axis",
       axisPointer: { type: "cross" },
-      backgroundColor: "rgba(22,26,35,0.94)",
-      borderColor: "#3b4152",
-      textStyle: { color: "#e6e9f0", fontSize: s(12) },
+      backgroundColor: dark ? "rgba(22,26,35,0.94)" : "rgba(255,255,255,0.96)",
+      borderColor: lineColor,
+      textStyle: { color: dark ? "#e6e9f0" : "#1f2937", fontSize: s(12) },
       formatter: (params: unknown) => {
         const arr = params as { dataIndex: number }[];
         if (!arr?.length) return "";
@@ -90,12 +95,12 @@ function build(trend: Trend, scale: number): EChartsOption {
       },
     },
     grid: [
-      { left: s(56), right: s(64), top: s(16), height: "62%" },
-      { left: s(56), right: s(64), top: "80%", height: "16%" },
+      { left: s(52), right: s(58), top: s(18), height: "60%" },
+      { left: s(52), right: s(58), top: "79%", height: "15%" },
     ],
     xAxis: [
-      { type: "category", data: times, gridIndex: 0, boundaryGap: false, axisLine: { lineStyle: { color: "#3b4152" } }, axisLabel: { show: false }, axisTick: { show: false } },
-      { type: "category", data: times, gridIndex: 1, boundaryGap: false, axisLine: { lineStyle: { color: "#3b4152" } }, axisLabel: { color: "#8b93a7", fontSize: s(10) }, axisTick: { show: false } },
+      { type: "category", data: times, gridIndex: 0, boundaryGap: false, axisLine: { lineStyle: { color: lineColor } }, axisLabel: { show: false }, axisTick: { show: false } },
+      { type: "category", data: times, gridIndex: 1, boundaryGap: false, axisLine: { lineStyle: { color: lineColor } }, axisLabel: { color: axisColor, fontSize: s(10) }, axisTick: { show: false } },
     ],
     yAxis: [
       {
@@ -106,9 +111,9 @@ function build(trend: Trend, scale: number): EChartsOption {
         position: "right",
         axisLine: { show: false },
         axisTick: { show: false },
-        splitLine: { lineStyle: { color: "#262b38" } },
+        splitLine: { lineStyle: { color: splitColor } },
         axisLabel: {
-          color: "#8b93a7",
+          color: axisColor,
           fontSize: s(10),
           formatter: (v: number) => v.toFixed(2),
         },
@@ -122,7 +127,7 @@ function build(trend: Trend, scale: number): EChartsOption {
         axisLine: { show: false },
         axisTick: { show: false },
         splitLine: { show: false },
-        axisLabel: { color: "#8b93a7", fontSize: s(10), formatter: (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` },
+        axisLabel: { color: axisColor, fontSize: s(10), formatter: (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` },
       },
       {
         type: "value",
@@ -132,7 +137,7 @@ function build(trend: Trend, scale: number): EChartsOption {
         axisLine: { show: false },
         axisTick: { show: false },
         splitLine: { show: false },
-        axisLabel: { color: "#8b93a7", fontSize: s(9), formatter: (v: number) => (v >= 1e4 ? `${(v / 1e4).toFixed(0)}万` : v.toFixed(0)) },
+        axisLabel: { color: axisColor, fontSize: s(9), formatter: (v: number) => (v >= 1e4 ? `${(v / 1e4).toFixed(0)}万` : v.toFixed(0)) },
       },
     ],
     series: [
