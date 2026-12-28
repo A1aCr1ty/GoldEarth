@@ -1009,7 +1009,7 @@ impl RunRegistry {
 /// `.cmd` / `.bat` 不是原生可执行文件，只能让 cmd.exe 来跑。
 /// std 里的批处理转义逻辑位于它的 spawn 路径上，而 tokio 走自己的
 /// CreateProcessW，不会触发，所以这里显式拼命令行。
-fn is_batch_file(program: &std::path::Path) -> bool {
+pub(crate) fn is_batch_file(program: &std::path::Path) -> bool {
     matches!(
         program
             .extension()
@@ -1041,7 +1041,7 @@ fn build_cmd_line(program: &std::path::Path, args: &[String]) -> String {
     line
 }
 
-fn build_via_cmd(
+pub(crate) fn build_via_cmd(
     program: &std::path::Path,
     args: &[String],
     work_dir: Option<&std::path::Path>,

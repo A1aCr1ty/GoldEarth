@@ -34,7 +34,10 @@
   },
   "bundle": {
     "active": true,
-    "resources": ["resources/archify/**/*"],
+    "resources": [
+      "resources/archify/**/*",
+      "resources/video-publisher/**/*"
+    ],
     "targets": "all",
     "icon": [
       "icons/32x32.png",

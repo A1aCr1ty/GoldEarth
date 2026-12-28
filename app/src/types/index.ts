@@ -36,7 +36,7 @@ export interface Note {
   /** 文件在磁盘上的最后修改时间，用于检测是否被外部 Agent 改动 */
   modified?: string;
 }
-export type AgentKind = "codex" | "kimi" | "custom";
+export type AgentKind = "codex" | "kimi" | "custom" | "local";
 export interface Agent {
   id: string;
   name: string;
@@ -81,6 +81,47 @@ export interface AgentStreamEvent {
   noteId?: string;
   libraryId?: string;
   text: string;
+}
+/** Strata 里装好的一个本地模型 */
+export interface LocalModelInfo {
+  id: string;
+  name: string;
+  displayName?: string;
+  baseModel?: string;
+  displayFamily?: string;
+  /** present / missing 之类；缺失时模型跑不起来 */
+  componentStatus?: string;
+  missing: string[];
+  customBytes?: number;
+}
+/** 一个保存好的运行配置：跑哪个模型、多大上下文、哪个端口 */
+export interface LocalProfileInfo {
+  id: string;
+  revision?: string;
+  sourceConfig?: string;
+  modelName?: string;
+  host: string;
+  port: number;
+  baseUrl: string;
+  maxContext?: number;
+  /** ready / stopped / starting / unknown */
+  state: string;
+  modelState?: string;
+  apiUrl?: string;
+  ownerId?: string;
+  instanceId?: string;
+  /** 服务实际报告的模型 id（就绪后才有） */
+  servedModel?: string;
+  error?: string;
+}
+/** 「本地模型」面板的完整快照 */
+export interface LocalModelOverview {
+  cliFound: boolean;
+  cliPath?: string;
+  version?: string;
+  models: LocalModelInfo[];
+  profiles: LocalProfileInfo[];
+  error?: string;
 }
 export interface AppSettings {
   /** 外部 Agent 可执行文件地址：可执行文件本身或其所在目录，留空则自动发现官方 CLI 和 PATH */

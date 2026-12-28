@@ -62,6 +62,9 @@ pub enum AgentKind {
     Codex,
     Kimi,
     Custom,
+    /// 本地模型（Strata 跑的 Qwen 等）：不走命令行，直接连本地推理服务。
+    /// `command` 存 Strata 配置名，`args` 里可带 `--hide-thinking`。
+    Local,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

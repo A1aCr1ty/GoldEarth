@@ -65,16 +65,18 @@ pub fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), Str
 }
 
 pub fn config(app: &AppHandle) -> VideoConfig {
-    read_json(
+    let mut config: VideoConfig = read_json(
         &config_path(app).expect("video data directory"),
         VideoConfig::default(),
     )
-    .unwrap_or_default()
-    .normalized()
+    .unwrap_or_default();
+    super::publisher::hydrate_cli_config(app, &mut config);
+    config.normalized()
 }
 
 pub fn save_config(app: &AppHandle, config: VideoConfig) -> Result<VideoConfig, String> {
     let mut config = config.normalized();
+    super::publisher::hydrate_cli_config(app, &mut config);
     if config.mail_enabled && !super::delivery::valid(&config.mail_address) {
         return Err("请填写有效的 QQ、163 或 Gmail 邮箱地址".into());
     }
@@ -425,6 +427,7 @@ async fn index_directory(
                 continue;
             }
             let remembered = sources.get(&path_string);
+            let generated = name.starts_with("GoldEarth-H3-");
             VideoAsset {
                 id: asset_id(&path_string),
                 path: path_string.clone(),
@@ -441,7 +444,7 @@ async fn index_directory(
                 duplicate_of: None,
                 source: remembered
                     .map(|asset| asset.source.clone())
-                    .unwrap_or_else(|| "夸克同步目录".into()),
+                    .unwrap_or_else(|| if generated { "本地 MiniMax H3" } else { "夸克同步目录" }.into()),
                 source_url: remembered.and_then(|asset| asset.source_url.clone()),
                 license: remembered.and_then(|asset| asset.license.clone()),
                 attribution: remembered.and_then(|asset| asset.attribution.clone()),

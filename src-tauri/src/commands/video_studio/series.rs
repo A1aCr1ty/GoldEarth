@@ -80,7 +80,7 @@ pub(super) async fn run(
         job.title = format!("拆片 {}/{} · {}", i + 1, count, source.name);
         update_job(app, job, "planning")?;
         planner::validate_plan(&mut plan, assets, cfg.duration_seconds)?;
-        if let Some(agent_id) = &cfg.vision_agent_id {
+        if let Some(agent_id) = cfg.vision_agent_id.as_deref().filter(|id| *id != super::h3::ENGINE) {
             let dir = store::data_dir(app)?
                 .join("jobs")
                 .join(&job.id)

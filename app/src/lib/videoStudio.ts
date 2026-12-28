@@ -85,7 +85,8 @@ export interface VideoJob {
   slotKey: string | null;
   createdAt: string;
   updatedAt: string;
-  status: "queued" | "planning" | "rendering" | "ready" | "failed";
+  status: "queued" | "planning" | "h3" | "rendering" | "ready" | "failed";
+  h3Sources?: Record<string, string>;
   title: string;
   description: string;
   tags: string[];
@@ -144,6 +145,8 @@ export const previewVideoTopic = () => invoke<[string, string]>("video_studio_pr
 export const videoStudioStatus = () => invoke<VideoSnapshot>("video_studio_status");
 export const videoStudioConfigure = (config: VideoConfig) => invoke<VideoSnapshot>("video_studio_configure", { config });
 export const videoStudioScan = () => invoke<VideoSnapshot>("video_studio_scan");
+export const videoStudioH3 = (prompt: string, portrait: boolean, seconds: number, sourceId?: string) =>
+  invoke<VideoAsset>("video_studio_h3", { prompt, portrait, seconds, sourceId });
 export const videoStudioGenerate = (input: { topic?: string; assetIds: string[]; parts?: number; place?: string }) => invoke<VideoJob>("video_studio_generate", { input });
 export const videoStudioRevise = (jobId: string, plan: VideoPlan) => invoke<VideoJob>("video_studio_revise", { jobId, plan });
 export const videoStudioRegenerateCopy = (jobId: string) => invoke<VideoJob>("video_studio_regenerate_copy", { jobId });
@@ -157,10 +160,20 @@ export const videoStudioUploadDouyin = (jobId: string, bgm?: string) => invoke<V
 export const videoStudioUploadXiaohongshu = (jobId: string) => invoke<VideoJob>("video_studio_upload_xiaohongshu", { jobId });
 export const videoStudioXhsLogin = () => invoke<string>("video_studio_xhs_login");
 export const videoStudioXhsAuthCheck = () => invoke<boolean>("video_studio_xhs_auth_check");
+export const videoStudioDouyinLogin = () => invoke<string>("video_studio_douyin_login");
+export const videoStudioDouyinAuthCheck = () => invoke<boolean>("video_studio_douyin_auth_check");
+export interface PublisherEnvStatus {
+  pythonPath: string;
+  scriptDir: string;
+  playwrightReady: boolean;
+  message: string;
+}
+export const videoStudioPublisherSetup = () => invoke<PublisherEnvStatus>("video_studio_publisher_setup");
 
 export function jobStatusLabel(job: Pick<VideoJob, "status" | "publishStatus">) {
   if (job.status === "failed") return "制作失败";
   if (job.status === "planning") return "本地分析画面与音乐";
+  if (job.status === "h3") return "MiniMax H3 本地生成中";
   if (job.status === "rendering") return "本地合成完整成片中";
   if (job.status === "queued") return "等待制作";
   if (job.publishStatus === "published") return "已发布";
@@ -212,7 +225,12 @@ export function usageByWork(jobs: VideoJob[]) {
   const usage = new Map<string, number>();
   for (const job of jobs) {
     if (job.status !== "ready" || !job.plan) continue;
-    for (const id of new Set(job.plan.clips.map(c => c.assetId))) {
+    const ids = new Set(job.plan.clips.map(c => c.assetId));
+    for (const clip of job.plan.clips) {
+      const source = job.h3Sources?.[clip.assetId];
+      if (source) ids.add(source);
+    }
+    for (const id of ids) {
       usage.set(id, (usage.get(id) ?? 0) + 1);
     }
   }

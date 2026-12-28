@@ -63,6 +63,8 @@ mod inspiration;
 mod publisher;
 mod render;
 mod stock;
+mod h3;
+pub use h3::*;
 mod store;
 
 use chrono::Local;
@@ -180,11 +182,13 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
         if !config.auto_select_assets && job.slot_key.is_none() && selected.is_empty() {
             return Err("手动选材模式下，请先勾选画面，或切换为自动选材".into());
         }
+        let use_h3 = config.vision_agent_id.as_deref() == Some(h3::ENGINE);
         let mut visuals: Vec<VideoAsset> = all
             .iter()
             .filter(|asset| {
                 asset.kind != AssetKind::Audio
                     && !config.catalog.get(&asset.id).is_some_and(|e| e.removed)
+                    && !(use_h3 && selected.is_empty() && asset.name.starts_with("GoldEarth-H3-"))
                     && (selected.is_empty() || selected.contains(&asset.id))
             })
             .cloned()
@@ -223,7 +227,9 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
         let mut plan =
             planner::create_plan(&config, &candidates, topic, &library::usage(&history)).await?;
         planner::refine_copy(&mut plan, &base, &previous_titles);
-        if let Some(id) = &config.vision_agent_id {
+        if use_h3 {
+            h3::animate_plan(&app, &config, &mut job, &mut plan, &mut candidates).await?;
+        } else if let Some(id) = &config.vision_agent_id {
             let agent = vision::resolve(id, app.state::<crate::AppState>().storage.list_agents());
             let dir = store::data_dir(&app)?
                 .join("jobs")
@@ -507,7 +513,7 @@ pub async fn video_studio_regenerate_copy(
         .collect();
     let (mut generated, analysis_assets) = copy_analysis_media(&job)?;
     let topic = generated.series_topic.clone().unwrap_or_else(|| config.topic.clone());
-    if let Some(id) = &config.vision_agent_id {
+    if let Some(id) = config.vision_agent_id.as_deref().filter(|id| *id != h3::ENGINE) {
         let agent = vision::resolve(id, app.state::<crate::AppState>().storage.list_agents())
             .ok_or("未找到所选 Kimi Agent")?;
         let dir = store::data_dir(&app)?
@@ -589,6 +595,21 @@ pub async fn video_studio_xhs_login(app: AppHandle) -> Result<String, String> {
 #[tauri::command]
 pub async fn video_studio_xhs_auth_check(app: AppHandle) -> Result<bool, String> {
     publisher::check_xiaohongshu_auth(&app).await
+}
+
+#[tauri::command]
+pub async fn video_studio_douyin_login(app: AppHandle) -> Result<String, String> {
+    publisher::login_douyin(&app).await
+}
+
+#[tauri::command]
+pub async fn video_studio_douyin_auth_check(app: AppHandle) -> Result<bool, String> {
+    publisher::check_douyin_auth(&app).await
+}
+
+#[tauri::command]
+pub async fn video_studio_publisher_setup(app: AppHandle) -> Result<publisher::PublisherEnvStatus, String> {
+    publisher::setup_publisher_env(&app).await
 }
 
 #[tauri::command]
@@ -675,7 +696,7 @@ pub fn start_scheduler(app: AppHandle) {
                 job.mail_note = Some("上次投递中断，重试前请核对收件箱".into());
                 let _ = store::save_job(&app, &job);
             }
-            if matches!(job.status.as_str(), "queued" | "planning" | "rendering") {
+            if matches!(job.status.as_str(), "queued" | "planning" | "h3" | "rendering") {
                 job.error = Some("应用在上次制作完成前退出，任务已中断；可手动重新生成".into());
                 let _ = update_job(&app, &mut job, "failed");
             }

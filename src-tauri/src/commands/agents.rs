@@ -114,6 +114,21 @@ pub fn run_agent(
     let stored = state.storage.insert_run(record).map_err(state_err)?;
     let storage = state.storage.clone();
     let runs = state.runs.clone();
+
+    // 本地模型不走命令行：直接连 Strata 推理服务，回复照样流式发事件、落库。
+    if agent.kind == AgentKind::Local {
+        crate::local_model::spawn_local_run(
+            app,
+            storage,
+            runs,
+            run_id,
+            agent,
+            stored.clone(),
+            context,
+        );
+        return Ok(stored);
+    }
+
     let bin_path = state.storage.settings().agent_bin_path;
     // 工作目录决定 agent 能直接看到什么：
     // - 知识库分类：就进这个分类的目录，它读到的自然只有这一类资料；

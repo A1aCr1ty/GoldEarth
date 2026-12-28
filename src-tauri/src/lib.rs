@@ -3,6 +3,7 @@ mod commands;
 mod db;
 mod horoscope;
 mod housing;
+mod local_model;
 mod market;
 mod public_prices;
 mod trackers;
@@ -69,6 +70,7 @@ pub fn run() {
             commands::video_studio::video_studio_regenerate_copy,
             commands::video_studio::video_studio_stock_search,
             commands::video_studio::video_studio_stock_download,
+            commands::video_studio::video_studio_h3,
             commands::video_studio::video_studio_delete_records,
             commands::video_studio::delivery::video_studio_authorize_mail,
             commands::video_studio::delivery::video_studio_send_mail,
@@ -80,6 +82,9 @@ pub fn run() {
             commands::video_studio::video_studio_upload_xiaohongshu,
             commands::video_studio::video_studio_xhs_login,
             commands::video_studio::video_studio_xhs_auth_check,
+            commands::video_studio::video_studio_douyin_login,
+            commands::video_studio::video_studio_douyin_auth_check,
+            commands::video_studio::video_studio_publisher_setup,
             commands::robotics::robot_feed,
             commands::robotics::robot_collection,
             commands::robotics::robot_sources,
@@ -142,6 +147,9 @@ pub fn run() {
             commands::notes::update_note,
             commands::notes::delete_note,
             commands::agents::list_agents,
+            commands::local_model::local_model_overview,
+            commands::local_model::local_model_start,
+            commands::local_model::local_model_stop,
             commands::agents::create_agent,
             commands::agents::update_agent,
             commands::agents::delete_agent,

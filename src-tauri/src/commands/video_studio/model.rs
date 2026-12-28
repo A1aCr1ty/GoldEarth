@@ -217,6 +217,8 @@ pub struct VideoJob {
     pub produced_clips: Vec<ProducedClip>,
     #[serde(default)]
     pub recycled_asset_ids: Vec<String>,
+    #[serde(default)]
+    pub h3_sources: std::collections::HashMap<String, String>,
     pub error: Option<String>,
     pub plan: Option<VideoPlan>,
     pub publish_status: String,
@@ -248,6 +250,7 @@ impl VideoJob {
             project_path: None,
             produced_clips: Vec::new(),
             recycled_asset_ids: Vec::new(),
+            h3_sources: Default::default(),
             error: None,
             plan: None,
             publish_status: "not_ready".into(),

@@ -36,9 +36,11 @@ pub fn usage(jobs: &[VideoJob]) -> HashMap<String, Usage> {
             .map(|t| t.timestamp())
             .unwrap_or(0);
         let mut used = HashSet::new();
-        for c in &plan.clips {
-            if used.insert(&c.asset_id) {
-                let stat = map.entry(c.asset_id.clone()).or_default();
+        for id in plan.clips.iter().flat_map(|clip| {
+            std::iter::once(&clip.asset_id).chain(j.h3_sources.get(&clip.asset_id))
+        }) {
+            if used.insert(id) {
+                let stat = map.entry(id.clone()).or_default();
                 stat.cooldown = stat.cooldown.max(5usize.saturating_sub(age));
                 stat.count += 1;
                 stat.last = stat.last.max(date);
@@ -182,10 +184,11 @@ pub fn rank(visuals: &mut Vec<VideoAsset>, jobs: &[VideoJob], cfg: &VideoConfig,
     }
 }
 
-pub async fn thumbnail(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
-    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    let _permit = SLOTS.acquire().await.map_err(|_| "预览已关闭")?;
-    let cfg = store::config(app);
+pub(super) fn visual_source(
+    app: &tauri::AppHandle,
+    cfg: &VideoConfig,
+    id: &str,
+) -> Result<(VideoAsset, std::path::PathBuf), String> {
     let a = store::cached_assets(app)
         .into_iter()
         .find(|a| a.id == id && a.kind != AssetKind::Audio)
@@ -199,6 +202,14 @@ pub async fn thumbnail(app: &tauri::AppHandle, id: &str) -> Result<String, Strin
     if cfg.source_dir.is_empty() || !path.starts_with(root) || !path.is_file() {
         return Err("文件不在素材目录".into());
     }
+    Ok((a, path))
+}
+
+pub async fn thumbnail(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _permit = SLOTS.acquire().await.map_err(|_| "预览已关闭")?;
+    let cfg = store::config(app);
+    let (a, path) = visual_source(app, &cfg, id)?;
     let mut cmd = tokio::process::Command::new(store::tool_path(&cfg.ffmpeg_path, "ffmpeg"));
     cmd.kill_on_drop(true).args([
         "-nostdin",

@@ -1,6 +1,6 @@
 import { PageHeader } from "@/components/layout/PageHeader";
 import { FieldSelect } from "@/components/ui/select";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Plus, Trash2, Play, Bot, Pencil } from "lucide-react";
 import { useAgents } from "@/store/agents";
-import type { Agent, AgentKind } from "@/types";
+import { tauri } from "@/lib/tauri";
+import LocalModelPanel from "@/components/agents/LocalModelPanel";
+import type { Agent, AgentKind, LocalModelOverview } from "@/types";
 import { readAgentModel, withoutAgentModel, withAgentModel } from "@/lib/agentModel";
 /** Codex 的 prompt 是位置参数，不能写成 --prompt；非 git 目录要加 --skip-git-repo-check */
 const CODEX_DEFAULT_ARGS = "exec --skip-git-repo-check";
@@ -24,25 +26,41 @@ export default function AgentsPage() {
   const [args, setArgs] = useState(CODEX_DEFAULT_ARGS);
   const [model, setModel] = useState("");
   const [description, setDescription] = useState("");
+  const [showThinking, setShowThinking] = useState(true);
+  const [localOverview, setLocalOverview] = useState<LocalModelOverview | null>(null);
   const [prompts, setPrompts] = useState<Record<string, string>>({});
   const [sessions, setSessions] = useState<Record<string, string | undefined>>({});
   useEffect(() => { refresh(); refreshRuns(); }, [refresh, refreshRuns]);
+  const refreshLocal = useCallback(async () => {
+    try {
+      setLocalOverview(await tauri.localModelOverview());
+    } catch {
+      setLocalOverview({ cliFound: false, models: [], profiles: [], error: "读取本地模型信息失败" });
+    }
+  }, []);
+  useEffect(() => { void refreshLocal(); }, [refreshLocal]);
   function resetForm() {
     setName(""); setDescription(""); setCommand("codex");
     setArgs(CODEX_DEFAULT_ARGS); setModel(""); setKind("codex"); setEditing(null);
+    setShowThinking(true);
   }
   function openCreate() { resetForm(); setOpen(true); }
   function openEdit(a: Agent) {
     setEditing(a);
     setName(a.name); setKind(a.kind); setCommand(a.command);
     setArgs((a.kind !== "custom" ? withoutAgentModel(a.args) : a.args).join(" ")); setModel(a.kind !== "custom" ? readAgentModel(a.args) : ""); setDescription(a.description ?? "");
+    setShowThinking(!a.args.includes("--hide-thinking"));
     setOpen(true);
   }
   async function handleSave() {
     if (!name.trim() || !command.trim()) return;
+    const isLocal = kind === "local";
     const payload = {
       name: name.trim(), kind, command: command.trim(),
-      args: kind !== "custom" ? withAgentModel(args.split(/\s+/).filter(Boolean), model) : args.split(/\s+/).filter(Boolean),
+      // 本地模型的 command 存的是 Strata 运行配置名，args 只放一个开关
+      args: isLocal
+        ? (showThinking ? [] : ["--hide-thinking"])
+        : kind !== "custom" ? withAgentModel(args.split(/\s+/).filter(Boolean), model) : args.split(/\s+/).filter(Boolean),
       description: description.trim() || undefined, enabled: true,
     };
     if (editing) await update(editing.id, payload);
@@ -93,23 +111,51 @@ export default function AgentsPage() {
             </DialogHeader>
             <div className="space-y-3">
               <Input placeholder="名称（如：Codex CLI）" value={name} onChange={(e) => setName(e.target.value)} />
-              <FieldSelect value={kind} onValueChange={(v) => { setKind(v as AgentKind); setModel(""); if (v === "kimi") { setCommand("kimi"); setArgs("--output-format stream-json --prompt {prompt}"); } else if (v === "codex") { setCommand("codex"); setArgs(CODEX_DEFAULT_ARGS); } }} >
-                  <option value="codex">Codex</option>
-                  <option value="kimi">Kimi Code</option>
-                  <option value="custom">自定义</option>
-                </FieldSelect>
-              <Input placeholder="可执行命令" value={command} onChange={(e) => setCommand(e.target.value)} />
-              {kind !== "custom" && <div className="space-y-1.5"><Input aria-label="Agent 模型" placeholder="模型（选填，例如 gpt-6-luna）" value={model} onChange={(e) => setModel(e.target.value)} /><p className="text-xs text-muted-foreground">留空继承所选 CLI 配置。填写后仅覆盖这个 Agent 的模型；实际可用性取决于登录账号和 CLI 版本。</p></div>}
-              <div className="space-y-1.5">
-                <Input placeholder="参数（空格分隔，使用 {prompt} 作为占位符）" value={args} onChange={(e) => setArgs(e.target.value)} />
-                <p className="text-xs text-muted-foreground">
-                  {kind === "kimi" ? <>请先安装并登录 Kimi Code CLI。默认使用 --prompt 和 stream-json；模型留空继承 CLI 配置。非交互模式会自动处理工具调用，请仅在可信目录运行。</> : <>不写 <code>{"{prompt}"}</code> 时，prompt 会自动作为最后一个参数追加。
-                  Codex 的用法是 <code>codex exec [PROMPT]</code>，prompt 是位置参数，
-                  参数填 <code>exec --skip-git-repo-check</code>，不要写成 <code>exec --prompt</code>。
-                  运行目录不是 git 仓库时 Codex 会以 “Not inside a trusted directory” 拒绝执行，
-                  <code>--skip-git-repo-check</code> 就是解这个的，漏填时 App 也会自动补上。</>}
-                </p>
-              </div>
+              <FieldSelect value={kind} onValueChange={(v) => { setKind(v as AgentKind); setModel(""); if (v === "kimi") { setCommand("kimi"); setArgs("--output-format stream-json --prompt {prompt}"); } else if (v === "codex") { setCommand("codex"); setArgs(CODEX_DEFAULT_ARGS); } else if (v === "local") { setCommand(localOverview?.profiles[0]?.id ?? ""); setArgs(""); setShowThinking(true); } }}>
+                <option value="codex">Codex</option>
+                <option value="kimi">Kimi Code</option>
+                <option value="local">本地 Qwen（Strata）</option>
+                <option value="custom">自定义</option>
+              </FieldSelect>
+              {kind === "local" ? (
+                <div className="space-y-2">
+                  <FieldSelect value={command} onValueChange={setCommand} aria-label="本地模型运行配置" placeholder="选择运行配置">
+                    {(localOverview?.profiles ?? []).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.id}{p.state === "ready" ? "（运行中）" : ""}
+                      </option>
+                    ))}
+                  </FieldSelect>
+                  {(localOverview?.profiles ?? []).length === 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      没有可用的运行配置。先在下方「本地模型」面板确认 Strata 已装好模型并保存了配置。
+                    </p>
+                  )}
+                  <label className="flex items-center gap-2 text-xs">
+                    <input type="checkbox" checked={showThinking} onChange={(e) => setShowThinking(e.target.checked)} />
+                    显示模型的思考过程
+                  </label>
+                  <p className="text-xs text-muted-foreground">
+                    本地模型只做对话，不会读写你的笔记文件；同一处（笔记 / 股票 / 知识库分类）的历史问答会一起发过去，方便接着聊。
+                    发送前请先在「本地模型」面板把服务启动起来。
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <Input placeholder="可执行命令" value={command} onChange={(e) => setCommand(e.target.value)} />
+                  {kind !== "custom" && <div className="space-y-1.5"><Input aria-label="Agent 模型" placeholder="模型（选填，例如 gpt-6-luna）" value={model} onChange={(e) => setModel(e.target.value)} /><p className="text-xs text-muted-foreground">留空继承所选 CLI 配置。填写后仅覆盖这个 Agent 的模型；实际可用性取决于登录账号和 CLI 版本。</p></div>}
+                  <div className="space-y-1.5">
+                    <Input placeholder="参数（空格分隔，使用 {prompt} 作为占位符）" value={args} onChange={(e) => setArgs(e.target.value)} />
+                    <p className="text-xs text-muted-foreground">
+                      {kind === "kimi" ? <>请先安装并登录 Kimi Code CLI。默认使用 --prompt 和 stream-json；模型留空继承 CLI 配置。非交互模式会自动处理工具调用，请仅在可信目录运行。</> : <>不写 <code>{"{prompt}"}</code> 时，prompt 会自动作为最后一个参数追加。
+                      Codex 的用法是 <code>codex exec [PROMPT]</code>，prompt 是位置参数，
+                      参数填 <code>exec --skip-git-repo-check</code>，不要写成 <code>exec --prompt</code>。
+                      运行目录不是 git 仓库时 Codex 会以 “Not inside a trusted directory” 拒绝执行，
+                      <code>--skip-git-repo-check</code> 就是解这个的，漏填时 App 也会自动补上。</>}
+                    </p>
+                  </div>
+                </>
+              )}
               <Textarea placeholder="说明（可选）" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
             </div>
             <DialogFooter>
@@ -123,12 +169,15 @@ export default function AgentsPage() {
         <div className="flex flex-col gap-3 overflow-hidden">
           <h2 className="text-sm font-medium">已配置</h2>
           <ScrollArea className="min-h-0 flex-1 pr-2">
+            <div className="mb-3">
+              <LocalModelPanel overview={localOverview} onRefresh={refreshLocal} />
+            </div>
             <div className="space-y-2">
               {agents.length === 0 && (
                 <Card className="border-dashed">
                   <CardHeader>
                     <CardTitle className="flex items-center gap-2"><Bot className="h-4 w-4" /> 还没有 Agent</CardTitle>
-                    <CardDescription>新建一个来调用本地的 Codex CLI 或 Kimi Code。</CardDescription>
+                    <CardDescription>新建一个来调用本地的 Codex CLI、Kimi Code 或本地 Qwen 模型。</CardDescription>
                   </CardHeader>
                 </Card>
               )}
@@ -145,7 +194,9 @@ export default function AgentsPage() {
                     </div>
                   </CardHeader>
                   <CardContent className="space-y-2">
-                    <div className="rounded-md bg-muted px-2 py-1 font-mono text-xs">{a.command} {a.args.join(" ")}</div>
+                    <div className="rounded-md bg-muted px-2 py-1 font-mono text-xs">
+                      {a.kind === "local" ? `Strata 配置：${a.command}` : `${a.command} ${a.args.join(" ")}`}
+                    </div>
                     <Dialog>
                       <DialogTrigger>
                         <Button size="sm" variant="outline" className="w-full justify-start">
@@ -156,8 +207,10 @@ export default function AgentsPage() {
                         <DialogHeader>
                           <DialogTitle>与 {a.name} 对话</DialogTitle>
                           <DialogDescription>
-                            Agent 在笔记仓库目录内工作，可以直接新建和修改你的 Markdown 笔记。
-                            {sessions[a.id] ? "当前是续接上一轮的会话。" : "这是新会话。"}
+                            {a.kind === "local"
+                              ? "本地模型只做对话，不会读写你的笔记文件；发送前请先在「本地模型」面板启动服务。"
+                              : "Agent 在笔记仓库目录内工作，可以直接新建和修改你的 Markdown 笔记。"}
+                            {a.kind !== "local" && (sessions[a.id] ? "当前是续接上一轮的会话。" : "这是新会话。")}
                           </DialogDescription>
                         </DialogHeader>
                         <ScrollArea className="min-h-0 flex-1 pr-3">

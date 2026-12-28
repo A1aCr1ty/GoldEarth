@@ -29,6 +29,13 @@ export const tauri = {
   zettarancKnowledge(horizon: string) { return invoke<unknown>("zettaranc_knowledge", { horizon }); },
   zettarancSelectionKnowledge() { return invoke<unknown>("zettaranc_selection_knowledge"); },
   cancelAgentRun(runId: string) { return invoke<void>("cancel_agent_run", { runId }); },
+  // ===== 本地模型（Strata） =====
+  /** 装了哪些本地模型、保存了哪些运行配置、哪个正在服务 */
+  localModelOverview() { return invoke<import("@/types").LocalModelOverview>("local_model_overview"); },
+  /** 拉起一个配置并等它就绪；waitSeconds 是给 Strata 的就绪等待上限 */
+  localModelStart(profile: string, waitSeconds = 600) { return invoke<import("@/types").LocalProfileInfo>("local_model_start", { profile, waitSeconds }); },
+  /** 停掉一个配置（会先把在跑的推理排空） */
+  localModelStop(profile: string) { return invoke<import("@/types").LocalProfileInfo>("local_model_stop", { profile }); },
   listAgentRuns(limit?: number) { return invoke<import("@/types").AgentRun[]>("list_agent_runs", { limit: limit ?? 50 }); },
   listNoteRuns(noteId: string, agentId: string, limit?: number) { return invoke<import("@/types").AgentRun[]>("list_note_runs", { noteId, agentId, limit: limit ?? 100 }); },
   listStockRuns(stockCode: string, agentId: string, limit?: number) { return invoke<import("@/types").AgentRun[]>("list_stock_runs", { stockCode, agentId, limit: limit ?? 100 }); },
