@@ -2,9 +2,10 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export type AssetKind = "video" | "image" | "audio";
 
-export interface CatalogEntry {alias:string;group:string;removed:boolean}
+export interface CatalogEntry {alias:string;group:string;removed:boolean;filmed?:string}
 export interface CloudResult {items:{folder:string;name:string;kind:"image"|"video";size:number}[];remaining:number;scanned:number}
 export interface VideoConfig {
+  autoBgm?: boolean;
   editStyle?: EditStyle;
   editMode: "quick" | "fine" | "director";
   naturalAudio: boolean;
@@ -18,6 +19,7 @@ export interface VideoConfig {
   mailAddress?: string;
   autoDaily: boolean;
   autoSelectAssets: boolean;
+  ownFootageOnly?: boolean;
   autoManageAssets: boolean;
   assetPoolTarget: number;
   publishTimes: string[];
@@ -28,8 +30,6 @@ export interface VideoConfig {
   douyinCliPath?: string;
   douyinCliArgs?: string;
   douyinBgm?: string;
-  xhsCliPath?: string;
-  xhsCliArgs?: string;
 }
 
 export interface VideoAsset {
@@ -60,6 +60,8 @@ export interface VideoClip {
 }
 
 export interface VideoPlan {
+  platformBgm?: string | null;
+  bgmStartSeconds?: number;
   visualReview?: string | null;
   title: string;
   description: string;
@@ -100,8 +102,6 @@ export interface VideoJob {
   publishStatus: "not_ready" | "ready" | "editor" | "uploading" | "review" | "publishing" | "verification" | "unknown" | "publish_failed" | "published";
   publishMessage: string | null;
   publishedAt: string | null;
-  xhsPublishStatus?: string;
-  xhsPublishMessage?: string | null;
 }
 
 export interface VideoSnapshot {
@@ -142,6 +142,23 @@ export interface PublisherResult {
 }
 
 export const previewVideoTopic = () => invoke<[string, string]>("video_studio_preview_topic");
+interface Metrics {
+  views: number | null;
+  jump: number | null;
+  five: number | null;
+  finish: number | null;
+  seconds: number | null;
+}
+export interface DouyinReport {
+  total: number;
+  count: number;
+  zeros: number;
+  flagged: number;
+  metrics: Metrics;
+  works: (Metrics & {title: string; time: string; status: string; likes: number | null})[];
+}
+export const douyinReport = () => invoke<DouyinReport>("video_studio_douyin_report");
+
 export const videoStudioStatus = () => invoke<VideoSnapshot>("video_studio_status");
 export const videoStudioConfigure = (config: VideoConfig) => invoke<VideoSnapshot>("video_studio_configure", { config });
 export const videoStudioScan = () => invoke<VideoSnapshot>("video_studio_scan");
@@ -157,9 +174,6 @@ export const videoStudioReviewText = (jobId: string) => invoke<string>("video_st
 export const videoStudioMarkPublished = (jobId: string) => invoke<VideoJob>("video_studio_mark_published", { jobId });
 export const videoStudioOpenOutput = (path: string) => invoke<void>("video_studio_open_output", { path });
 export const videoStudioUploadDouyin = (jobId: string, bgm?: string) => invoke<VideoJob>("video_studio_upload_douyin", { jobId, bgm: bgm ?? null });
-export const videoStudioUploadXiaohongshu = (jobId: string) => invoke<VideoJob>("video_studio_upload_xiaohongshu", { jobId });
-export const videoStudioXhsLogin = () => invoke<string>("video_studio_xhs_login");
-export const videoStudioXhsAuthCheck = () => invoke<boolean>("video_studio_xhs_auth_check");
 export const videoStudioDouyinLogin = () => invoke<string>("video_studio_douyin_login");
 export const videoStudioDouyinAuthCheck = () => invoke<boolean>("video_studio_douyin_auth_check");
 export interface PublisherEnvStatus {
@@ -170,17 +184,27 @@ export interface PublisherEnvStatus {
 }
 export const videoStudioPublisherSetup = () => invoke<PublisherEnvStatus>("video_studio_publisher_setup");
 
-export function jobStatusLabel(job: Pick<VideoJob, "status" | "publishStatus">) {
+type JobStatus = Pick<VideoJob, "status" | "publishStatus"> & Partial<Pick<VideoJob, "publishMessage">>;
+export function needsVerification(job: JobStatus) {
+  return job.publishStatus === "unknown" || (job.publishStatus === "published"
+    && /平台状态[：:]\s*(已提交|审核中)|已按本地状态记录为已发布/.test(job.publishMessage ?? ""));
+}
+
+export function jobStatusLabel(job: JobStatus) {
   if (job.status === "failed") return "制作失败";
   if (job.status === "planning") return "本地分析画面与音乐";
   if (job.status === "h3") return "MiniMax H3 本地生成中";
   if (job.status === "rendering") return "本地合成完整成片中";
   if (job.status === "queued") return "等待制作";
-  if (job.publishStatus === "published") return "已发布";
+  if (needsVerification(job)) return "发布结果待核对";
+  if (job.publishStatus === "published") {
+    if (job.publishMessage?.includes("私密")) return "私密发布";
+    if (job.publishMessage?.includes("小红书")) return "小红书已发布";
+    return "已发布";
+  }
   if (job.publishStatus === "uploading") return "视频上传中";
   if (job.publishStatus === "publishing") return "发布结果核验中";
   if (job.publishStatus === "verification") return "等待小红书扫码验证";
-  if (job.publishStatus === "unknown") return "发布结果待核对";
   if (job.publishStatus === "publish_failed") return "发布未完成";
   if (job.publishStatus === "editor") return "待填写发布文案";
   if (job.publishStatus === "review") return "成片与文案待发布";
@@ -296,8 +320,8 @@ export function editDuration(clips: VideoClip[]) {
 export const editStyles = {
   balanced: ["均衡", "按主题推荐音乐，保留原有剪辑节奏"],
   sunset: ["日落散步 · Dreamboat", "8 秒 · 优先保留一次完整运镜，缺长镜时拼接"],
-  moments: ["日常切片 · Hope.bo", "13 秒 · 约 2 秒动作开场，随后 0.6–1 秒快切"],
-  vista: ["辽阔风景 · KK.Dai", "17 秒 · 相似明暗与运动衔接，中段加快，尾段舒展"],
+  moments: ["日常切片 · Hope.bo", "13 秒 · 优先用 2 秒动作开场，随后按明暗衔接，动静交替快切"],
+  vista: ["辽阔风景 · KK.Dai", "17 秒 · 用共同景物串联不同主体，中段加快，尾段舒展"],
 } as const;
 export type EditStyle = keyof typeof editStyles;
 

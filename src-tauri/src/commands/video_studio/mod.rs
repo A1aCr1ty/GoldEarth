@@ -2,6 +2,7 @@ pub mod delivery;
 mod vision;
 use tauri::Manager;
 mod library;
+mod music;
 mod quark;
 mod recycle;
 #[tauri::command]
@@ -115,6 +116,11 @@ pub async fn video_studio_preview_topic(app: AppHandle) -> (String, String) {
 }
 
 #[tauri::command]
+pub async fn video_studio_douyin_report(app: AppHandle) -> Result<serde_json::Value, String> {
+    publisher::report(&app).await
+}
+
+#[tauri::command]
 pub async fn video_studio_status(app: AppHandle) -> Result<VideoSnapshot, String> {
     snapshot(&app).await
 }
@@ -171,6 +177,12 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
         let mut all = store::scan(&app, &config).await?;
         let mut config = config;
         ensure_local_bgm(&store::data_dir(&app)?, &mut config, &mut all)?;
+        library::filter_sources(&config, &mut all);
+        if config.own_footage_only && (!all.iter().any(|a| a.kind != AssetKind::Audio)
+            || ((input.parts.is_some() || !config.auto_select_assets) && input.asset_ids.iter()
+                .any(|id| !all.iter().any(|a| &a.id == id)))) {
+            return Err("仅使用本人实拍已开启，请在素材库编辑画面并确认实拍来源，或取消勾选不符合的素材".into());
+        }
         if let Some(count) = input.parts {
             return series::run(&app, &mut job, &config, &all, &input, count).await;
         }
@@ -210,9 +222,7 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
         {
             config.topic = topic.to_owned();
         }
-        let idea = inspiration::today(&app, &history).await;
         let base = config.topic.clone();
-        config.topic = format!("{base}，{}。{}（仅作情绪灵感，以真实素材为准）", idea.angle, idea.note);
         library::rank(&mut visuals, &history, &config, selected.is_empty());
         if visuals.is_empty() {
             return Err("没有可用画面，请检查素材目录".into());
@@ -224,8 +234,13 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
                 .cloned(),
         );
         let topic = config.topic.as_str();
+        let chart = publisher::music_chart(&app, &config).await;
+        if !chart.is_empty() {
+            let root = store::data_dir(&app)?.join("jobs");
+            candidates.extend(music::saved_tracks(&root, &history, &config, &chart, None).await);
+        }
         let mut plan =
-            planner::create_plan(&config, &candidates, topic, &library::usage(&history)).await?;
+            planner::create_plan(&config, &candidates, topic, &library::usage(&history), &chart).await?;
         planner::refine_copy(&mut plan, &base, &previous_titles);
         if use_h3 {
             h3::animate_plan(&app, &config, &mut job, &mut plan, &mut candidates).await?;
@@ -255,7 +270,7 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
             }
             planner::avoid_repeated_title(&mut plan, &base, &previous_titles);
         }
-        inspiration::vary_tags(&mut plan.tags, idea.sign, idea.hook, &history);
+        inspiration::content_tags(&mut plan.tags, &base);
         export_plan(&app, &mut job, &config, &candidates, plan).await?;
         Ok::<(), String>(())
     }
@@ -268,16 +283,17 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
 }
 
 async fn export_plan(app: &AppHandle, job: &mut VideoJob, config: &VideoConfig, candidates: &[VideoAsset], mut plan: model::VideoPlan) -> Result<(), String> {
-    let bgm = planner::apply_bgm(&mut plan, candidates, config.bgm_asset_id.as_deref())?;
+    let id = plan.bgm_asset_id.clone().or(config.bgm_asset_id.clone());
+    let bgm = planner::apply_bgm(&mut plan, candidates, id.as_deref())?;
     let seconds: f64 = plan
         .clips
         .iter()
         .map(|clip| clip.end_seconds - clip.start_seconds)
         .sum();
-    let energy = planner::music_energy(config, &bgm.path, seconds.max(1.))
-        .await
-        .unwrap_or_default();
-    planner::sync_order(config, candidates, &mut plan, &energy);
+    if !config.edit_style.montage() || plan.series_topic.is_some() {
+        let energy = planner::music_energy(config, &bgm.path, seconds.max(1.)).await.unwrap_or_default();
+        planner::sync_order(config, candidates, &mut plan, &energy);
+    }
     job.title = plan.title.clone();
     job.description = plan.description.clone();
     job.tags = plan.tags.clone();
@@ -286,7 +302,7 @@ async fn export_plan(app: &AppHandle, job: &mut VideoJob, config: &VideoConfig, 
     let directory = store::data_dir(app)?.join("jobs").join(&job.id);
     let (cover, project, produced) =
         render::export_clips(app, job, &plan, candidates, &config.ffmpeg_path).await?;
-    let output = render::assemble(config, &directory, &produced, &bgm.path).await?;
+    let output = render::assemble(config, &directory, &produced, &bgm.path, plan.bgm_start_seconds).await?;
     job.output_path = Some(output);
     job.cover_path = Some(cover);
     job.project_path = Some(project);
@@ -370,8 +386,27 @@ pub async fn video_studio_revise(
             asset.media_attached = true;
         }
     }
+    library::filter_sources(&config, &mut assets);
     planner::validate_plan(&mut plan, &assets, config.duration_seconds)?;
-    let bgm = planner::apply_bgm(&mut plan, &assets, config.bgm_asset_id.as_deref())?;
+    plan.edit_style = previous.plan.as_ref().map_or(config.edit_style, |p| p.edit_style);
+    if config.auto_bgm {
+        if let Some(id) = previous.plan.as_ref().and_then(|p| p.bgm_asset_id.as_deref())
+            .filter(|s| s.starts_with("job-audio-")) {
+            let root = store::data_dir(&app)?.join("jobs");
+            let tracks = music::saved_tracks(&root, &store::jobs(&app), &config, &[], Some(id)).await;
+            if tracks.is_empty() { return Err("原配乐所在作品已变更，请固定选择本地配乐后再重剪".into()); }
+            assets.extend(tracks);
+        }
+        if let Some(old) = previous.plan.as_ref().filter(|p| assets.iter().any(|a|
+            a.kind == AssetKind::Audio && Some(&a.id) == p.bgm_asset_id.as_ref())) {
+            plan.bgm_asset_id = old.bgm_asset_id.clone();
+            plan.bgm_start_seconds = old.bgm_start_seconds;
+            plan.bgm_reason = old.bgm_reason.clone();
+            plan.platform_bgm = old.platform_bgm.clone();
+        }
+    }
+    let id = plan.bgm_asset_id.clone().or(config.bgm_asset_id.clone());
+    let bgm = planner::apply_bgm(&mut plan, &assets, id.as_deref())?;
     job.title = plan.title.clone();
     job.description = plan.description.clone();
     job.tags = plan.tags.clone();
@@ -386,7 +421,7 @@ pub async fn video_studio_revise(
         let (cover, project, produced) =
             render::export_clips_at(directory.clone(), &job, &plan, &assets, &config.ffmpeg_path)
                 .await?;
-        let output = render::assemble(&config, &directory, &produced, &bgm.path).await?;
+        let output = render::assemble(&config, &directory, &produced, &bgm.path, plan.bgm_start_seconds).await?;
         Ok::<_, String>((cover, project, produced, output))
     }
     .await;
@@ -539,28 +574,11 @@ pub async fn video_studio_regenerate_copy(
     } else {
         planner::refine_copy(&mut generated, &config.topic, &previous_titles);
     }
-    if generated.series_topic.is_none() {
-        // Keep inspiration tags across rewrites, including jobs with a legacy header.
-        if let Some((sign, hook)) = job.tags.first().and_then(|tag| {
-            crate::horoscope::Zodiac::ALL.into_iter()
-                .find(|z| z.name() == tag.as_str()).zip(job.tags.get(1))
-        }) {
-            inspiration::vary_tags(&mut generated.tags, sign, hook, &store::jobs(&app));
-        } else if let Some(header) = job.description.lines().next() {
-            if let Some((hook, note)) = header.split_once('｜') {
-                if let Some(sign) = crate::horoscope::Zodiac::ALL.into_iter()
-                    .find(|z| note.split('·').any(|part| part.trim() == z.name())) {
-                    inspiration::vary_tags(&mut generated.tags, sign, hook, &store::jobs(&app));
-                }
-            }
-        }
-    }
+    inspiration::content_tags(&mut generated.tags, &config.topic);
     replace_copy(&mut job, &generated);
-    if job.publish_status == "published" {
-        job.publish_status = "ready".into();
-        job.published_at = None;
+    if !matches!(job.publish_status.as_str(), "published" | "unknown") {
+        job.publish_message = Some("文案已重新生成，原画质成片保持不变，请核对后发布".into());
     }
-    job.publish_message = Some("文案已重新生成，原画质成片保持不变，请核对后发布".into());
     update_job(&app, &mut job, "ready")?;
     Ok(job)
 }
@@ -588,16 +606,6 @@ pub fn video_studio_mark_published(app: AppHandle, job_id: String) -> Result<Vid
 }
 
 #[tauri::command]
-pub async fn video_studio_xhs_login(app: AppHandle) -> Result<String, String> {
-    publisher::login_xiaohongshu(&app).await
-}
-
-#[tauri::command]
-pub async fn video_studio_xhs_auth_check(app: AppHandle) -> Result<bool, String> {
-    publisher::check_xiaohongshu_auth(&app).await
-}
-
-#[tauri::command]
 pub async fn video_studio_douyin_login(app: AppHandle) -> Result<String, String> {
     publisher::login_douyin(&app).await
 }
@@ -610,15 +618,6 @@ pub async fn video_studio_douyin_auth_check(app: AppHandle) -> Result<bool, Stri
 #[tauri::command]
 pub async fn video_studio_publisher_setup(app: AppHandle) -> Result<publisher::PublisherEnvStatus, String> {
     publisher::setup_publisher_env(&app).await
-}
-
-#[tauri::command]
-pub async fn video_studio_upload_xiaohongshu(app: AppHandle, job_id: String) -> Result<VideoJob, String> {
-    let job = store::jobs(&app)
-        .into_iter()
-        .find(|job| job.id == job_id)
-        .ok_or("作品不存在")?;
-    publisher::upload_xiaohongshu(&app, job).await
 }
 
 #[tauri::command]
@@ -679,12 +678,6 @@ pub fn video_studio_open_output(path: String) -> Result<(), String> {
 pub fn start_scheduler(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         for mut job in store::jobs(&app) {
-            if job.xhs_publish_status == "uploading" {
-                job.xhs_publish_status = "publish_failed".into();
-                job.xhs_publish_message =
-                    Some("上次小红书上传在应用退出时中断；重发前请先到小红书「笔记管理」核实是否已发布".into());
-                let _ = store::save_job(&app, &job);
-            }
             if job.publish_status == "uploading" {
                 job.publish_status = "publish_failed".into();
                 job.publish_message =

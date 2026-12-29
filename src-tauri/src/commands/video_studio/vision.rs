@@ -119,6 +119,8 @@ struct Review {
     notes: serde_json::Value,
     #[serde(default)]
     focus: Vec<f64>,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
 }
 
 pub(super) fn apply(plan: &mut VideoPlan, raw: &str, reorder: bool) -> Result<(), String> {
@@ -151,6 +153,9 @@ pub(super) fn apply(plan: &mut VideoPlan, raw: &str, reorder: bool) -> Result<()
     plan.clips = clips;
     plan.title = review.title.trim().chars().take(20).collect();
     plan.description = review.description.trim().chars().take(900).collect();
+    if let Some(tags) = review.tags {
+        plan.tags = tags;
+    }
     plan.visual_review = Some(
         review
             .notes
@@ -290,9 +295,10 @@ async fn direct_inner(
                 .join("、")
         )
     };
-    let reorder = reorder && matches!(cfg.edit_style, super::model::EditStyle::Balanced | super::model::EditStyle::Vista);
+    // Reordering clips of different lengths breaks a music-locked cut.
+    let reorder = reorder && cfg.edit_style == super::model::EditStyle::Balanced;
     let order_rule = if reorder {
-        "保留相邻照片组。风景素材按可见变化选一条主线：
+        "首镜要一眼能看清主体，优先选已经发生的动作或最值得看的结果，避免空景铺垫。保留相邻照片组。风景素材按可见变化选一条主线：
 光影变化明显时，用相似轮廓串起亮度、云影或色彩的变化，按三联图核实变化方向，别把不同地点写成同一天。
 景别丰富时，先用局部或前景吸引视线，再揭开全景。有人物或建筑时可借它们交代尺度，把最开阔的一幕留足时间。
 运动丰富时，看上一镜末格和下一镜首格，让同向运动或相似形状接续，连续短动作后用稳定画面停顿。
@@ -316,19 +322,15 @@ async fn direct_inner(
 风景文案沿成片里最清楚的一条视觉线索展开。写出视线从哪里移向哪里，哪处变化触发了感受。重写时尊重已有顺序。没有明显变化时，就写最值得停留的一处，别生造转折。正文不提剪辑术语。
 1. title为4至16个汉字左右的自然中文，最长20字，不带#、书名号和末尾标点。它应像作者为这段影像亲手取的名字，不像平台爆款标题。不要直接照抄选题，不要罗列关键词。
 2. 本次标题写法：{direction}。{history}{rewrite}
-3. 先按最终order核对开头、转折和收尾，在notes中按原编号注明支撑正文的可见细节。description写70至140字、2至3个短段。选两三个有辨识度的元素，如动作、表情、物件、空间距离、明暗、颜色或动静，按出现顺序串起来。单一静景可只写一个细节，顺着视线展开，不编造运动或时间变化。
+3. 先按最终order核对开头、转折和收尾，在notes中按原编号注明支撑正文的可见细节。标题点明片头可见的主体或变化。description写20至50字，第一句直接写一个可见的动作、反差或结果。只写一条线索，不把不相干的镜头串成游记。选一两个有辨识度的元素，如动作、表情、物件、空间距离、明暗、颜色或动静，按出现顺序串起来。单一静景可只写一个细节，顺着视线展开，不编造运动或时间变化。
 4. 本次可尝试：{approach}。画面不支持就换写法。让具体变化引出观看者的心情，例如好奇变成会心一笑、紧张转为松快、热闹过后有点舍不得。可轻快、俏皮、怅然或平静，情绪稳定就保留原调，不套固定反转，不替人物揣测内心。用句长、停顿和用词表现变化，避免逐镜解说、堆形容词、喊口号、emoji、标签和markdown。
 写完逐句检查：删去仅来自灵感、天气预报、星座或想象的内容，不凭图片编造声音、气味或对白。换一段素材仍能照搬的句子，改成这组画面独有的细节。
 5. 禁用套路：不是……而是……、总有一……、把日子过成诗、人间值得、岁月静好、被……治愈、氛围感拉满、一眼沦陷、谁能拒绝、狠狠……、奔赴山海、生活不止眼前的苟且。避免滥用“当……时”“一场……”“遇见……”“这一刻”“绝美”“治愈”。
 6. 标题和正文不得虚构地点、季节、天气、时间、人物身份、旅行经历或画面外的故事；只能写画面能够支持的内容。标题与正文不要逐字重复。
-7. 写完镜头观察再选句。通读候选库，在心里比较最贴近成片主线的几句，优先选择能对应具体主体、动作或光影变化且情绪一致的一句。静景可凭一个鲜明细节。左侧场景词仅供检索，不是画面事实。忽略作者名气、排列顺序和选题关键词。只在背景一闪而过的物件不能决定全文。
-例如锅中水泡翻滚比泛写温暖更适合“水滚着，像好些鱼眼睛”。只有路口未见分开，不写分别。只有老人和小孩同框，不推断祖孙关系。凡引文需要补造地点、关系、对白或情绪才能成立，淘汰该句。没有贴切的就全篇原创。
-贴切时在正文中段自然融入一句，先写触发联想的细节，用作者姓名和中文引号引出原句，再回到片中另一个具体发现。引文计入字数。不要用名言作标题、题记或结尾，不讲大道理。只可逐字引用下列引号里的文字，不可拼接、杜撰。重写时避开上次用过的句子。最后核对引用所依据的细节已在对应镜头的notes中写明，不输出选句过程。
-{quotes}
+7. tags为2至3个不带井号的具体话题，指向画面主体和内容类别。没有依据就少写，不追无关热点。notes另写片头两秒能看到什么，明确指出偏离主线的镜头编号，供发布前人工检查。
 
-输出字段仅为order、title、description、focus、notes，不要输出解释或代码围栏。"#,
+输出字段仅为order、title、description、tags、focus、notes，不要输出解释或代码围栏。"#,
         count = plan.clips.len(),
-        quotes = include_str!("modern_quotes.txt"),
         list = list,
         style_hint = cfg.edit_style.direction(),
         topic = topic,

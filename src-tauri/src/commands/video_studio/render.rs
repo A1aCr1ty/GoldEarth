@@ -68,7 +68,15 @@ pub async fn export_clips_at(
             .ok_or("剪辑方案引用了不存在的画面素材")?;
         let length = duration(clip);
         let focus = clip.focus_x.unwrap_or(0.5).clamp(0., 1.);
-        let crop=format!("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920:x=clip(iw*{focus}-ow/2\\,0\\,iw-ow)");
+        let mut crop=format!("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920:x=clip(iw*{focus}-ow/2\\,0\\,iw-ow)");
+        if plan.edit_style.montage() && asset.kind == AssetKind::Video
+            && asset.width > asset.height && clip.still_at.is_none() {
+            let raw = super::planner::sample_video_edges(configured_ffmpeg, &asset.path, clip.start_seconds, length).await;
+            let bars = letterbox(&raw);
+            if bars > 0 {
+                crop = format!("crop=iw:trunc(ih*{}/160/2)*2,{crop}",160 - bars*2);
+            }
+        }
         if asset.kind == AssetKind::Image || clip.still_at.is_some() {
             let output = clips_dir.join(format!("{:02}.jpg", index + 1));
             // Seeking even to zero can discard the only packet in a JPEG.
@@ -167,6 +175,7 @@ pub async fn export_clips_at(
         .clips
         .iter()
         .filter_map(|clip| assets.iter().find(|asset| asset.id == clip.asset_id))
+        .chain(assets.iter().filter(|a| Some(&a.id) == plan.bgm_asset_id.as_ref()))
         .map(|asset| json!({
             "id": asset.id, "name": asset.name, "source": asset.source,
             "sourceUrl": asset.source_url, "license": asset.license, "attribution": asset.attribution,
@@ -197,6 +206,32 @@ pub async fn export_clips_at(
     fs::write(directory.join("sources.txt"), attributions)
         .map_err(|e| format!("保存素材授权信息失败：{e}"))?;
     Ok((display_path(&cover), display_path(&project), produced))
+}
+
+// Only crop persistent, symmetric black strips. A night sky or a dark
+// foreground on one side should not trigger a zoom.
+fn letterbox(raw: &[u8]) -> usize {
+    const FRAME: usize = 90 * 160;
+    if raw.len() < 2 * FRAME { return 0; }
+    let black = |row: &usize| raw.chunks_exact(FRAME)
+        .all(|f| f[row*90..(row+1)*90].iter().all(|&v| v <= 12));
+    let top = (0..32).take_while(black).count();
+    let bottom = (128..160).rev().take_while(black).count();
+    if (3..30).contains(&top) && top.abs_diff(bottom) <= 1 {
+        top.max(bottom) + 1
+    } else { 0 }
+}
+
+#[test]
+fn trim_only_stable_bars_on_both_edges() {
+    let mut frame = vec![64; 90 * 160];
+    frame[..90*9].fill(0);
+    assert_eq!(letterbox(&frame.repeat(2)), 0);
+    frame[90*151..].fill(0);
+    assert_eq!(letterbox(&frame.repeat(2)), 10);
+    let mut sequence = frame.repeat(2);
+    sequence[0] = 230;
+    assert_eq!(letterbox(&sequence), 0);
 }
 
 #[cfg(test)]
@@ -235,7 +270,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(clips.len(), plan.clips.len());
-        assemble(&cfg, &dir, &clips, &bgm.path).await.unwrap();
+        assemble(&cfg, &dir, &clips, &bgm.path, plan.bgm_start_seconds).await.unwrap();
     }
 
     fn asset(
@@ -267,7 +302,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires explicit local demo directory and logged-in Kimi"]
+    #[ignore = "requires a local demo directory and FFmpeg, optional vision agent"]
     async fn live_landscape_demo() {
         let Ok(root) = std::env::var("GOLDEARTH_LIVE_DEMO") else {
             return;
@@ -299,7 +334,7 @@ mod tests {
         let mut cfg = cfg;
         if let Ok(path) = std::env::var("GOLDEARTH_DEMO_INPUTS") {
             assets = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-            assert!(assets.iter().all(|a| a.kind == AssetKind::Video));
+            assert!(assets.iter().any(|a| a.kind == AssetKind::Video));
             cfg.duration_seconds = 12;
             cfg.topic = "水的不同形态".into();
         }
@@ -317,11 +352,23 @@ mod tests {
         }
         cfg.color_match = cfg.edit_mode != super::super::model::EditMode::Quick;
         cfg.natural_audio = std::env::var_os("GOLDEARTH_AUDIO").is_some();
+        if let Ok(topic) = std::env::var("GOLDEARTH_DEMO_TOPIC") { cfg.topic = topic; }
         cfg.bgm_asset_id = None;
         super::super::store::ensure_music(&dir, &mut cfg, &mut assets).unwrap();
-        let music = assets.last().unwrap().clone();
+        let chart = std::env::var("GOLDEARTH_DEMO_CHART")
+            .map(|file| serde_json::from_slice::<Vec<String>>(&fs::read(file).unwrap()).unwrap())
+            .unwrap_or_default();
+        if let Ok(path) = std::env::var("GOLDEARTH_DEMO_LIBRARY") {
+            let root = PathBuf::from(path);
+            let history: Vec<VideoJob> = serde_json::from_slice(&fs::read(root.join("jobs.json")).unwrap()).unwrap();
+            let mut visuals: Vec<_> = assets.iter().filter(|a| a.kind != AssetKind::Audio).cloned().collect();
+            super::super::library::rank(&mut visuals, &history, &cfg, true);
+            visuals.extend(assets.into_iter().filter(|a| a.kind == AssetKind::Audio));
+            assets = visuals;
+            assets.extend(super::super::music::saved_tracks(&root.join("jobs"), &history, &cfg, &chart, None).await);
+        }
         let mut plan =
-            super::super::planner::create_plan(&cfg, &assets, &cfg.topic, &Default::default())
+            super::super::planner::create_plan(&cfg, &assets, &cfg.topic, &Default::default(), &chart)
                 .await
                 .unwrap();
         let agent = crate::db::models::Agent {
@@ -370,7 +417,11 @@ mod tests {
             .unwrap();
         }
         println!("{} {:?}", plan.title, plan.visual_review);
-        super::super::planner::apply_bgm(&mut plan, &assets, cfg.bgm_asset_id.as_deref()).unwrap();
+        let id = plan.bgm_asset_id.clone().or(cfg.bgm_asset_id.clone());
+        let music = super::super::planner::apply_bgm(&mut plan, &assets, id.as_deref()).unwrap();
+        println!("MUSIC={}", plan.bgm_reason);
+        write_json(&dir.join("plan.json"), &plan).unwrap();
+        if std::env::var_os("GOLDEARTH_PLAN_ONLY").is_some() { return; }
         let (_, _, clips) = export_clips_at(
             dir.clone(),
             &VideoJob::new(None),
@@ -382,7 +433,7 @@ mod tests {
         .unwrap();
         println!(
             "DEMO={}",
-            assemble(&cfg, &dir, &clips, &music.path).await.unwrap()
+            assemble(&cfg, &dir, &clips, &music.path, plan.bgm_start_seconds).await.unwrap()
         );
     }
 
@@ -484,7 +535,7 @@ mod tests {
         inputs.push(audio.clone());
         let mut cfg = config.clone();
         cfg.bgm_asset_id = Some(audio.id.clone());
-        let auto = super::super::planner::create_plan(&cfg, &inputs, "测试", &Default::default())
+        let auto = super::super::planner::create_plan(&cfg, &inputs, "测试", &Default::default(), &[])
             .await
             .unwrap();
         assert!(!auto.clips.is_empty());
@@ -498,7 +549,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assemble(&cfg, &auto_dir, &generated, &audio.path)
+        assemble(&cfg, &auto_dir, &generated, &audio.path, 0.)
             .await
             .unwrap();
         let mut fast = clips.clone();
@@ -508,7 +559,7 @@ mod tests {
         cfg.edit_style = super::super::model::EditStyle::Moments;
         let fast_dir = directory.join("fast");
         fs::create_dir_all(&fast_dir).unwrap();
-        assemble(&cfg, &fast_dir, &fast, &audio.path).await.unwrap();
+        assemble(&cfg, &fast_dir, &fast, &audio.path, 0.).await.unwrap();
         // Verify consecutive photo dissolves as well as a hard video cut.
         let clips = vec![
             clips[1].clone(),
@@ -516,7 +567,7 @@ mod tests {
             clips[1].clone(),
             clips[0].clone(),
         ];
-        let movie = assemble(&config, &output, &clips, &audio.path)
+        let movie = assemble(&config, &output, &clips, &audio.path, 0.)
             .await
             .unwrap();
         assert!(Path::new(&movie).is_file());
@@ -652,6 +703,7 @@ pub async fn assemble(
     dir: &Path,
     clips: &[ProducedClip],
     music: &str,
+    music_start: f64,
 ) -> Result<String, String> {
     let mut args = vec!["-y".to_string(), "-nostdin".into(), "-hide_banner".into()];
     let mut graph = String::new();
@@ -716,7 +768,7 @@ pub async fn assemble(
     }
     let total = frames as f64 / 30.;
     graph+=&format!("{}concat=n={}:v=1:a=0,format=yuv420p[v];[{}:a:0]atrim=duration={total},asetpts=PTS-STARTPTS[bg];",groups.join(""),groups.len(),clips.len());
-    args.extend(["-stream_loop", "-1", "-i", music].map(String::from));
+    args.extend(["-stream_loop", "-1", "-ss", &format!("{music_start:.3}"), "-i", music].map(String::from));
     let mut tracks = String::from("[bg]");
     let mut count = 0;
     let mut offset = 0.;
@@ -750,12 +802,12 @@ pub async fn assemble(
         String::new()
     };
     graph += &format!(
-        "{tracks}{mix}afade=t=out:st={}:d=0.6[a]",
+        "{tracks}{mix}afade=t=in:d=0.06,afade=t=out:st={}:d=0.6[a]",
         (total - 0.6).max(0.)
     );
     write_json(
         &dir.join("mix.json"),
-        &json!({"editMode":cfg.edit_mode,"colorMatch":cfg.color_match,"luminance":levels,"sourceAudioTracks":count,"seconds":total}),
+        &json!({"editMode":cfg.edit_mode,"editStyle":cfg.edit_style,"bgmStartSeconds":music_start,"colorMatch":cfg.color_match,"luminance":levels,"sourceAudioTracks":count,"seconds":total}),
     )?;
     let path = dir.join("final.mp4");
     args.extend(

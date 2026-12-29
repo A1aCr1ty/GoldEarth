@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import argparse
+import json
+import re
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
 from playwright.sync_api import sync_playwright
 
-from bgm import attach_platform_music_tag, prepare_bgm
+from bgm import attach_platform_music_tag, fetch_hot_songs, prepare_bgm
 
 from common import (
     UPLOAD_STATE_JS,
@@ -19,7 +22,6 @@ from common import (
     flush_exit,
     goto_ready,
     insert_topic_tags,
-    join_official_activity,
     js_click_text,
     launch_persistent,
     log,
@@ -182,15 +184,48 @@ def main() -> int:
     parser.add_argument("--headed", action="store_true")
     parser.add_argument("--login", action="store_true")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--music-chart", action="store_true")
+    parser.add_argument("--work-report", action="store_true")
+    parser.add_argument("--legacy-account", action="store_true")
     parser.add_argument("--timeout", type=int, default=300)
     args = parser.parse_args()
 
-    headless = args.check and not args.login and not args.headed
+    if args.work_report:
+        from work_report import export_report
+    headless = args.work_report or args.music_chart or (args.check and not args.login and not args.headed)
+    if (args.music_chart or args.work_report) and args.legacy_account:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", args.account):
+            return 2
+        # Use the configured social-auto-upload session read-only, for creator metrics or chart metadata.
+        state = Path.home() / "tools" / "social-auto-upload" / "cookies" / f"douyin_{args.account}.json"
+        if not state.is_file():
+            return 3
+        with sync_playwright() as p:
+            if args.work_report:
+                browser = p.chromium.launch(channel="msedge", headless=True)
+                try:
+                    return export_report(browser.new_context(storage_state=str(state),
+                                         viewport={"width": 1500, "height": 1000}))
+                finally:
+                    browser.close()
+            api = p.request.new_context(storage_state=str(state))
+            try:
+                songs = fetch_hot_songs(api)
+                print("CHART=" + json.dumps([s["music_name"] for s in songs[:40]]), flush=True)
+                return 0
+            finally:
+                api.dispose()
     profile = profile_dir("douyin", args.account)
 
-    with sync_playwright() as p:
+    with tempfile.TemporaryDirectory(prefix="gold-earth-publish-") as scratch, sync_playwright() as p:
         context = launch_persistent(p, profile, headless)
         try:
+            if args.work_report:
+                return export_report(context)
+            if args.music_chart:
+                songs = fetch_hot_songs(context.request)
+                print("CHART=" + json.dumps([s["music_name"] for s in songs[:40]]), flush=True)
+                return 0
             page = context.pages[0] if context.pages else context.new_page()
             if args.check:
                 ok = is_logged_in(page, 25.0)
@@ -231,6 +266,7 @@ def main() -> int:
                 args.title,
                 args.desc,
                 tags_preview,
+                Path(scratch),
             )
 
             file_input = file_input_locator(page, "video")
@@ -269,11 +305,11 @@ def main() -> int:
                     ['div[contenteditable="true"]', '[contenteditable="true"]', "textarea"],
                     body,
                 )
-            activity_name = join_official_activity(page, "douyin", TAG)
             added_tags, _chips = insert_topic_tags(page, tags, "douyin", TAG)
-            log(TAG, f"标题与文案已填写并校验（官方活动：{activity_name or '未选到'}，标签 {added_tags} 个），准备单次提交")
-            if bgm_song is not None:
-                attach_platform_music_tag(page, bgm_song)
+            log(TAG, f"标题与文案已填写并校验（标签 {added_tags} 个），准备单次提交")
+            if bgm_song is not None and not attach_platform_music_tag(page, bgm_song):
+                log(TAG, "未确认平台音乐，已停止提交。可复核曲名或选择保留原声后重试")
+                return 2
 
             start_url = page.url
             responses: list[Any] = []
@@ -302,7 +338,7 @@ def main() -> int:
                         log(TAG, "浏览器页面已被关闭，发布未确认完成")
                         return 5
                     if is_published(page, context, start_url, responses, checked):
-                        summary = f"抖音发布成功｜BGM：{bgm_note}" if bgm_note else "抖音发布成功"
+                        summary = f"已提交，请核对作品状态｜BGM：{bgm_note}" if bgm_note else "已提交，请核对作品状态"
                         log(TAG, summary)
                         print(summary, flush=True)
                         return 0

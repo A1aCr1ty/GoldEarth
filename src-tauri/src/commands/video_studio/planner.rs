@@ -73,7 +73,9 @@ pub fn validate_plan(
         .take(8)
         .collect();
     plan.bgm_asset_id = None;
-    plan.bgm_reason = "等待在线匹配 CC0 配乐".into();
+    plan.bgm_start_seconds = 0.;
+    plan.platform_bgm = None;
+    plan.bgm_reason.clear();
     plan.search_queries = plan
         .search_queries
         .iter()
@@ -100,19 +102,27 @@ pub fn apply_bgm(
         .find(|asset| asset.kind == AssetKind::Audio && asset.id == id)
         .cloned()
         .ok_or("选定的 BGM 不在夸克素材目录中，请重新扫描并选择")?;
+    if plan.bgm_asset_id.as_deref() != Some(id) || plan.bgm_reason.is_empty() {
+        plan.bgm_start_seconds = 0.;
+        plan.bgm_reason = format!("本地音频：{}；连续播放，片尾淡出", bgm.name);
+    }
     plan.bgm_asset_id = Some(bgm.id.clone());
-    plan.bgm_reason = format!("授权音频：{}；连续播放，片尾淡出", bgm.name);
     Ok(bgm)
 }
 
+pub(super) async fn sample_video_edges(ffmpeg: &str, path: &str, start: f64, length: f64) -> Vec<u8> {
+    sample(ffmpeg, path, start, length.min(2.),
+        &["-an", "-vf", "fps=4,scale=90:160", "-pix_fmt", "gray", "-f", "rawvideo"]).await
+}
+
 async fn sample(
-    cfg: &VideoConfig,
+    ffmpeg: &str,
     path: &str,
     start: f64,
     seconds: f64,
     filters: &[&str],
 ) -> Vec<u8> {
-    let mut cmd = tokio::process::Command::new(super::store::tool_path(&cfg.ffmpeg_path, "ffmpeg"));
+    let mut cmd = tokio::process::Command::new(super::store::tool_path(ffmpeg, "ffmpeg"));
     cmd.kill_on_drop(true).args(["-v", "error", "-nostdin"]);
     if start > 0.0 {
         cmd.arg("-ss").arg(start.to_string());
@@ -157,6 +167,8 @@ fn cut_at(energy: &[f64], ideal: f64) -> f64 {
 
 #[derive(Clone)]
 struct Shot {
+    chroma: [u8; 2],
+    subject: bool,
     motion: f64,
     frames: Vec<Vec<u8>>,
     fit: u8,
@@ -197,7 +209,7 @@ fn local_copy(topic: &str, previous_titles: &[String]) -> (String, String, Vec<S
         (format!("{motif}，慢一点"), format!("看{motif}的时候，心里还在赶时间。看到后来，倒希望这几秒再长一点。")),
         (format!("关于{motif}的小问题"), format!("说起{motif}，你会先想起哪一帧？我选了半天，又改了主意。")),
         (format!("舍不得剪掉的{motif}"), format!("剪到{motif}，忽然有点舍不得。多留一秒吧，就一秒。")),
-        (format!("{motif}放映中"), format!("给{motif}配句话，写了又删。好吧，今天让眼睛忙一点。")),
+        (format!("{motif}放映中"), format!("从第一秒到最后一秒，你最喜欢哪一幕{motif}？")),
         (format!("暂停在{motif}"), format!("看完{motif}，有点意犹未尽。想把最喜欢的那一帧，单独存起来。")),
         (format!("{motif}的片刻"), format!("留一小段时间给{motif}。心里那些排着队要做的事，先让它们等一等。")),
         (format!("从头看{motif}"), format!("第一次看{motif}，好奇接下来会怎样。第二次看，最喜欢的却是开头。")),
@@ -238,10 +250,13 @@ pub async fn create_plan(
     assets: &[VideoAsset],
     topic: &str,
     usage: &HashMap<String, super::library::Usage>,
+    chart: &[String],
 ) -> Result<VideoPlan, String> {
     let target = cfg.duration_seconds as f64;
-    // Choose the soundtrack after visual review, then align the finished sequence.
-    let energy: Vec<f64> = Vec::new();
+    let music = if cfg.edit_style.montage() {
+        super::music::choose(cfg, assets, chart).await
+    } else { None };
+    let energy = music.as_ref().map_or(&[][..], |m| m.energy.as_slice());
     let mut shots = Vec::new();
     for asset in assets
         .iter()
@@ -260,15 +275,19 @@ pub async fn create_plan(
         } else {
             "fps=2,scale=36:64:force_original_aspect_ratio=increase,crop=36:64"
         };
+        let color = cfg.edit_style.montage();
+        let pix_fmt = if color { "yuv420p" } else { "gray" };
         let raw = sample(
-            cfg,
+            &cfg.ffmpeg_path,
             &asset.path,
             base,
             24.,
-            &["-an", "-vf", filter, "-pix_fmt", "gray", "-f", "rawvideo"],
+            &["-an", "-vf", filter, "-pix_fmt", pix_fmt, "-f", "rawvideo"],
         )
         .await;
-        let frames: Vec<_> = raw.chunks_exact(36 * 64).collect();
+        const Y: usize = 36 * 64;
+        let planes: Vec<_> = raw.chunks_exact(if color { Y * 3 / 2 } else { Y }).collect();
+        let frames: Vec<_> = planes.iter().map(|f| &f[..Y]).collect();
         for (from, to) in scene_ranges(&frames, cfg.edit_mode, cfg.edit_style) {
             let group = &frames[from..to];
             let start = base + from as f64 * 0.5;
@@ -280,12 +299,21 @@ pub async fn create_plan(
             let score = group.iter().map(|f| quality(f)).sum::<f64>() / group.len() as f64;
             if available >= 1. && score > 0.5 && quality(group[0]) > 0. {
                 let (fit, scene) = super::library::affinity(asset, cfg, topic);
+                let fit = if fit > 0 && cfg.auto_select_assets && super::library::filmed(cfg, asset) {
+                    fit + 3
+                } else { fit };
                 let light = (group[group.len() / 2]
                     .iter()
                     .map(|v| *v as usize)
                     .sum::<usize>()
                     / group[0].len()) as u8;
+                let mut chroma = [128; 2];
+                for (dest, plane) in chroma.iter_mut().zip(planes[(from+to)/2][Y..].chunks_exact(Y/4)) {
+                    *dest = (plane.iter().map(|&p| p as usize).sum::<usize>() / plane.len()) as u8;
+                }
                 shots.push(Shot {
+                    chroma,
+                    subject: super::library::subject(asset, cfg),
                     motion: group.windows(2).map(|w| distance(w[0], w[1])).sum::<f64>()
                         / (group.len().saturating_sub(1).max(1) as f64),
                     frames: group.iter().map(|f| f.to_vec()).collect(),
@@ -296,6 +324,9 @@ pub async fn create_plan(
                         .catalog
                         .get(&asset.id)
                         .map(|e| e.group.clone())
+                        .filter(|g| !g.is_empty())
+                        .or_else(|| std::path::Path::new(&asset.path).parent()
+                            .map(|p| p.to_string_lossy().into_owned()))
                         .unwrap_or_default(),
                     id: asset.id.clone(),
                     start,
@@ -317,7 +348,7 @@ pub async fn create_plan(
     }
     shots.sort_by(|a, b| b.score.total_cmp(&a.score));
     let (clips, elapsed) = if cfg.edit_mode == EditMode::Quick && cfg.edit_style != EditStyle::Sunset {
-        quick_cut(shots, target, &energy, cfg, usage)
+        quick_cut(shots.clone(), target, energy, cfg, usage)
     } else {
         let variants = if cfg.edit_mode == EditMode::Director {
             3
@@ -325,7 +356,7 @@ pub async fn create_plan(
             1
         };
         (0..variants)
-            .map(|v| fine_cut(&shots, target, &energy, cfg, usage, v))
+            .map(|v| fine_cut(&shots, target, energy, cfg, usage, v))
             .max_by(|a, b| a.2.total_cmp(&b.2))
             .map(|(clips, time, _)| (clips, time))
             .unwrap_or_default()
@@ -334,6 +365,7 @@ pub async fn create_plan(
         return Err("未找到可用镜头，请检查 FFmpeg、素材曝光和时长".into());
     }
     let mut plan = VideoPlan {
+        edit_style: cfg.edit_style,
         title: topic.into(),
         description: format!(
             "{topic}\n把这 {} 个片段，留在这 {:.0} 秒里。",
@@ -344,8 +376,73 @@ pub async fn create_plan(
         clips,
         ..Default::default()
     };
+    if let Some(track) = &music {
+        if let Some(bgm) = assets.iter().find(|a| a.id == track.id) {
+            let pcm = sample(&cfg.ffmpeg_path, &bgm.path, track.start, elapsed,
+                &["-vn","-ac","1","-ar","16000","-f","s16le"]).await;
+            if let Ok(peaks) = tokio::task::spawn_blocking(move || super::music::attacks(&pcm)).await {
+                align_montage(&mut plan, &shots, &peaks);
+            }
+        }
+    }
     validate_plan(&mut plan, assets, cfg.duration_seconds)?;
+    if let Some(music) = music {
+        plan.bgm_asset_id = Some(music.id);
+        plan.bgm_start_seconds = music.start;
+        plan.platform_bgm = music.platform;
+        plan.bgm_reason = music.reason;
+    }
     Ok(plan)
+}
+
+// Choose boundaries jointly so a strong attack cannot steal time from the
+// next short shot. Every candidate must fit its original scene, at 30 fps.
+fn align_montage(plan: &mut VideoPlan, shots: &[Shot], peaks: &[(i32,f64)]) {
+    if peaks.is_empty() || plan.clips.len() < 2 { return; }
+    let quick = plan.edit_style == EditStyle::Moments;
+    let radius = if quick { 6 } else { 13 };
+    let mut states = vec![(0, 0., Vec::<i32>::new())];
+    let mut bounds = vec![];
+    let mut at = 0;
+    for (i,clip) in plan.clips.iter().enumerate() {
+        let Some(shot) = shots.iter().find(|s| s.id == clip.asset_id
+            && s.start <= clip.start_seconds + 1e-6
+            && s.start + s.available >= clip.end_seconds - 1e-6) else { return };
+        let length = ((clip.end_seconds - clip.start_seconds)*30.).round() as i32;
+        at += length;
+        let last = i+1 == plan.clips.len();
+        let mut options = vec![(at, 0.)];
+        if !last {
+            for &(frame, strength) in peaks {
+                let drift = (frame-at).abs();
+                if drift <= radius {
+                    options.push((frame, strength - 1.25*drift as f64 / radius as f64));
+                }
+            }
+        }
+        let min = if i == 0 { length.min(54) } else if quick {18} else {30};
+        let cap = if quick && i > 0 && !last { length.max(30) } else {120};
+        let max = cap.min((shot.available*30.+1e-6).floor() as i32);
+        let mut next = Vec::new();
+        for (end, reward) in options {
+            if let Some(best) = states.iter().filter(|(start,_,_)| (min..=max).contains(&(end-start)))
+                .map(|(start,score,path)| {
+                    let mut path = path.clone();
+                    path.push(end-start);
+                    (end, score + reward - 0.02*((end-start)-length).abs() as f64, path)
+                }).max_by(|a,b| a.1.total_cmp(&b.1)) {
+                next.push(best);
+            }
+        }
+        if next.is_empty() { return; }
+        states = next;
+        bounds.push(shot.start + shot.available);
+    }
+    for ((clip,limit), &frames) in plan.clips.iter_mut().zip(bounds).zip(&states[0].2) {
+        let duration = frames as f64 / 30.;
+        clip.start_seconds = clip.start_seconds.min(limit-duration).max(0.);
+        clip.end_seconds = clip.start_seconds+duration;
+    }
 }
 
 #[test]
@@ -419,13 +516,91 @@ fn snap_length(style: EditStyle, energy: &[f64], elapsed: f64, ideal: f64,
     let limit = if style == EditStyle::Moments && elapsed > 0. && ideal <= 1. {
         max.min(1.).max(min)
     } else { max };
-    let mut len = (cut_at(energy, elapsed + ideal) - elapsed).clamp(min, limit);
+    let mut len = if style.montage() {
+        // Only move to a real attack inside the legal trim range. Clamping
+        // an out-of-range attack would create a cut off the music.
+        let radius = if style == EditStyle::Moments { 0.17 } else { 0.26 };
+        let mut best = (0., ideal);
+        for (i, w) in energy.windows(2).enumerate() {
+            let time = (i+1) as f64 / 20. - elapsed;
+            let delta = (time - ideal).abs();
+            let strength = (w[1] - w[0]) * (1. - 0.65 * delta / radius);
+            if time >= min && time <= limit && delta <= radius && strength > best.0 {
+                best = (strength, time);
+            }
+        }
+        best.1.clamp(min, limit)
+    } else {
+        (cut_at(energy, elapsed + ideal) - elapsed).clamp(min, limit)
+    };
     if remaining <= max && remaining - len < hold {
         len = remaining;
     } else if remaining - len < hold && remaining - hold >= min {
         len = remaining - hold;
     }
     ((len * 30.).round() / 30.).min(max)
+}
+
+// Scene bits 0..8 describe concrete motifs, excluding generic travel tags.
+fn style_match(style: EditStyle, prev: Option<&Shot>, s: &Shot) -> i32 {
+    if !style.montage() { return 0; }
+    let bridge = prev.map_or(0, |p| {
+        let d = p.chroma[0].abs_diff(s.chroma[0]) as i32 + p.chroma[1].abs_diff(s.chroma[1]) as i32;
+        7 - (d / 3).min(16) + 6 * i32::from(p.subject != s.subject)
+    });
+    bridge + match (style, prev) {
+        (EditStyle::Moments, None) => {
+            if s.image || s.available < 2. { 0 }
+            else if (5.0..=42.).contains(&s.motion) { 18 + 26 * i32::from(s.subject) }
+            else { 8 }
+        }
+        (EditStyle::Moments, Some(p)) => {
+            let contrast = (p.motion > 5.) != (s.motion > 5.);
+            9 * i32::from(contrast) + 4 * i32::from(p.light.abs_diff(s.light) <= 35)
+        }
+        (EditStyle::Vista, None) => 8 * i32::from(!s.image && s.available >= 2. && s.motion < 24.)
+            + 19 * i32::from(s.scene & (8 | 32) != 0),
+        (EditStyle::Vista, Some(p)) => {
+            let shared = p.scene & s.scene & 0xff != 0;
+            let change = (p.scene ^ s.scene) & 0xff != 0;
+            8 * i32::from(shared) + 5 * i32::from(shared && change)
+                + 4 * i32::from((p.motion - s.motion).abs() <= 5.)
+        }
+        _ => 0,
+    }
+}
+
+// At 2 fps, favour a readable first frame with immediate, continuous movement.
+// Downweight black leaders and abrupt jumps. Keep the requested musical cut length.
+fn opening_score(frames: &[Vec<u8>]) -> f64 {
+    let Some(first) = frames.first() else { return 0. };
+    let clarity = quality(first);
+    if clarity < 0.5 { return -12.; }
+    let motion = frames.windows(2).take(3)
+        .map(|p| distance(&p[0], &p[1])).fold(0., f64::max);
+    clarity.min(12.) * 0.5 + motion.min(10.) - (motion - 25.).max(0.).min(30.)
+}
+
+fn best_start(shot: &Shot, len: f64, opening: bool) -> f64 {
+    let span = ((len * 2.).ceil() as usize).clamp(1, shot.frames.len());
+    let window_score = |w: &[Vec<u8>]| {
+        let sharp = w.iter().map(|f| quality(f)).sum::<f64>() / w.len() as f64;
+        let jump = w.windows(2).map(|p| distance(&p[0], &p[1])).fold(0., f64::max);
+        sharp - (jump - 32.).max(0.) * 0.5 + if opening { opening_score(w) } else { 0. }
+    };
+    let offset = shot.frames.windows(span).enumerate()
+        .max_by(|(_, a), (_, b)| window_score(a).total_cmp(&window_score(b)))
+        .unwrap().0;
+    shot.start + (offset as f64 * 0.5).min((shot.available - len).max(0.))
+}
+
+#[test]
+fn opening_rewards_visible_motion_without_flash() {
+    let frame = vec![80, 110, 80, 110];
+    let score = |next| opening_score(&[frame.clone(), next]);
+    assert!(score(vec![89, 119, 89, 119]) > score(frame.clone()));
+    assert!(score(frame.clone()) > score(vec![220; 4]));
+    assert!(score(frame.clone()) > opening_score(&[vec![0; 4], frame.clone()]));
 }
 
 fn quick_cut(
@@ -439,7 +614,8 @@ fn quick_cut(
     let mut clips = Vec::new();
     let mut elapsed = 0.;
     while !shots.is_empty() && clips.len() < 20 && target - elapsed >= min_hold(cfg.edit_style) - 1e-8 {
-        let want_photo = clips.len() % 3 != 2 && !(cfg.edit_style == EditStyle::Moments && clips.is_empty());
+        let want_photo = !clips.is_empty() && clips.len() % 3 != 2
+            && !matches!(cfg.edit_style, EditStyle::Moments | EditStyle::Vista);
         let idx = shots
             .iter()
             .enumerate()
@@ -449,6 +625,7 @@ fn quick_cut(
                     chosen.iter().any(|c| c.id == s.id),
                     usage.get(&s.id).copied().unwrap_or_default(),
                     std::cmp::Reverse(s.fit),
+                    std::cmp::Reverse(style_match(cfg.edit_style, chosen.last(), s) + if chosen.is_empty() { opening_score(&s.frames) as i32 } else { 0 }),
                     chosen
                         .last()
                         .is_some_and(|c| c.light.abs_diff(s.light) > 75),
@@ -480,7 +657,10 @@ fn quick_cut(
         let photo = shot.image || still_at.is_some();
         let remaining = (target - elapsed).max(min_hold(cfg.edit_style));
         let style = cfg.edit_style;
-        let max = remaining.min(if photo { 3.5 } else { shot.available.min(if style == EditStyle::Balanced { 1.8 } else { 4. }) });
+        let short_take = chosen.is_empty() && remaining <= 3.5;
+        let max = remaining.min(if photo { 3.5 } else if short_take { shot.available } else {
+            shot.available.min(if style == EditStyle::Balanced { 1.8 } else { 4. })
+        });
         let ideal = if photo {
             [2.4, 2.85, 2.6][clips.len() % 3]
         } else {
@@ -493,7 +673,7 @@ fn quick_cut(
         } else {
             snap_length(style, energy, elapsed, ideal, min_hold(style), max, remaining)
         };
-        let start = if photo { 0. } else { shot.start };
+        let start = if photo { 0. } else if chosen.is_empty() { best_start(&shot, duration, true) } else { shot.start };
         clips.push(VideoClip {
             asset_id: shot.id.clone(),
             start_seconds: start,
@@ -513,8 +693,11 @@ fn scene_ranges(frames: &[&[u8]], mode: EditMode, style: EditStyle) -> Vec<(usiz
     let mut ranges = Vec::new();
     let mut begin = 0;
     for i in 1..=frames.len() {
-        let cut =
-            i < frames.len() && (mode != EditMode::Quick || style == EditStyle::Sunset) && distance(frames[i - 1], frames[i]) > 34.;
+        let cut = if i < frames.len() && (mode != EditMode::Quick || style != EditStyle::Balanced) {
+            let change = distance(frames[i-1],frames[i]);
+            change > 34. || (style.montage() && change > 18. && i >= 2 && i+1 < frames.len()
+                && change > 2. * distance(frames[i-2],frames[i-1]).max(distance(frames[i],frames[i+1])))
+        } else { false };
         if cut || i == frames.len() || i - begin == limit {
             // Keep a half-second guard before a detected edit at 2 fps.
             let end = if cut { i - 1 } else { i };
@@ -575,7 +758,8 @@ fn fine_cut(
         }
         let rank = |s: &Shot| {
             let repeated = chosen.iter().filter(|c| c.id == s.id).count();
-            let mut score = s.score.min(28.) + s.fit.min(5) as f64 * 5. + s.available * 2.
+            let fit_weight = if cfg.edit_style.montage() { 3. } else { 5. };
+            let mut score = s.score.min(28.) + s.fit.min(5) as f64 * fit_weight + s.available * 2.
                 - repeated as f64 * 45.;
             if let Some(prev) = last {
                 score -= prev.light.abs_diff(s.light) as f64 * 0.09;
@@ -583,10 +767,27 @@ fn fine_cut(
                     score -= 90.;
                 }
                 if !s.group.is_empty() && prev.group == s.group {
-                    score -= 9.;
+                    score += 3.;
                 }
-                if (prev.motion - s.motion).abs() > 5. {
+                if cfg.edit_style != EditStyle::Vista && (prev.motion - s.motion).abs() > 5. {
                     score += 4.;
+                }
+            }
+            if let Some(first) = chosen.first() {
+                if first.scene & s.scene & 0xff != 0 { score += 10.; }
+                if !first.group.is_empty() && first.group == s.group { score += 12.; }
+            } else {
+                score += opening_score(&s.frames);
+            }
+            score += style_match(cfg.edit_style, last, s) as f64;
+            if cfg.edit_style.montage() {
+                if s.image { score -= 12.; }
+                if s.motion < 0.7 { score -= 9.; }
+                if closing && remaining <= 2.5 {
+                    if let Some(open) = chosen.first() {
+                        score += (10. - open.light.abs_diff(s.light) as f64 / 6.).max(0.);
+                    }
+                    score += if s.subject == (cfg.edit_style == EditStyle::Moments) { 7. } else { 0. };
                 }
             }
             match cfg.edit_style {
@@ -596,7 +797,6 @@ fn fine_cut(
                         score -= prev.light.abs_diff(s.light) as f64 * 0.12;
                     }
                 }
-                EditStyle::Moments if last.is_some_and(|p| (p.motion > 5.) != (s.motion > 5.)) => score += 9.,
                 EditStyle::Vista => {
                     if let Some(prev) = last {
                         // Match broad light/dark shapes and the speed of movement.
@@ -674,24 +874,7 @@ fn fine_cut(
         } else {
             snap_length(style, energy, elapsed, ideal, min, max, remaining)
         };
-        // Slide the trim window through the shot and avoid blurred endpoints and abrupt internal cuts.
-        let span = ((len * 2.).ceil() as usize).clamp(1, shot.frames.len());
-        let window_score = |w: &[Vec<u8>]| {
-            let sharp = w.iter().map(|f| quality(f)).sum::<f64>() / w.len() as f64;
-            let jump = w
-                .windows(2)
-                .map(|p| distance(&p[0], &p[1]))
-                .fold(0., f64::max);
-            sharp - (jump - 32.).max(0.) * 0.5
-        };
-        let offset = shot
-            .frames
-            .windows(span)
-            .enumerate()
-            .max_by(|(_, a), (_, b)| window_score(a).total_cmp(&window_score(b)))
-            .unwrap()
-            .0;
-        let start = shot.start + (offset as f64 * 0.5).min((shot.available - len).max(0.));
+        let start = best_start(shot, len, chosen.is_empty());
         clips.push(VideoClip {
             asset_id: shot.id.clone(),
             start_seconds: start,
@@ -733,9 +916,7 @@ fn fine_cut(
             let closing = &clips[candidate[last]];
             let seconds = closing.end_seconds - closing.start_seconds;
             value -= (2.6 - seconds).max(0.) * 8. + chosen[candidate[last]].motion.min(30.) * 0.14;
-            if candidate[0] != 0 {
-                value -= 2.;
-            }
+            if candidate[0] != 0 { continue; }
             if value > best {
                 best = value;
                 order.clone_from(&candidate);
@@ -754,7 +935,7 @@ pub(super) async fn music_energy(
     target: f64,
 ) -> Result<Vec<f64>, String> {
     let pcm = sample(
-        cfg,
+        &cfg.ffmpeg_path,
         music,
         0.,
         target,
@@ -777,7 +958,7 @@ pub(super) async fn music_energy(
 
 // Move a boundary without changing the length of the sequence or extending a source.
 pub fn sync_order(cfg: &VideoConfig, assets: &[VideoAsset], plan: &mut VideoPlan, energy: &[f64]) {
-    if cfg.edit_mode == EditMode::Quick || matches!(cfg.edit_style, EditStyle::Sunset | EditStyle::Moments) {
+    if cfg.edit_mode == EditMode::Quick || cfg.edit_style == EditStyle::Sunset {
         return;
     }
     let mut cursor = 0.;
@@ -839,6 +1020,7 @@ mod edit_tests {
         let shots: Vec<_> = (0u8..20).map(|i| {
             let v = i * 12;
             Shot {
+                chroma: [128; 2], subject: false,
                 motion: 3., frames: vec![vec![v; 16]; 16], fit: 1, scene: 0,
                 light: v, group: String::new(), id: i.to_string(), start: 0.,
                 available: 8., score: 10., image: false, best: 2., frame: vec![v; 16],
@@ -855,9 +1037,13 @@ mod edit_tests {
                     assert_eq!(clips[0].end_seconds - clips[0].start_seconds, 2.);
                     assert!(clips[1..].iter().all(|c| c.end_seconds - c.start_seconds >= 0.599));
                     let (quick, _) = quick_cut(shots.clone(), target, &[], &cfg, &Default::default());
-                    assert!(quick[0].still_at.is_none() && quick.len() >= 14);
+                    assert!(quick.iter().all(|c| c.still_at.is_none()) && quick.len() >= 14);
                 }
-                EditStyle::Vista => assert!((9..=13).contains(&clips.len())),
+                EditStyle::Vista => {
+                    assert!((9..=13).contains(&clips.len()));
+                    let (quick, _) = quick_cut(shots.clone(), target, &[], &cfg, &Default::default());
+                    assert!(quick.iter().all(|c| c.still_at.is_none()));
+                }
                 _ => unreachable!(),
             }
         }
@@ -876,6 +1062,7 @@ mod edit_tests {
         );
         let shots: Vec<_> = (1u8..=6)
             .map(|v| Shot {
+                chroma: [128; 2], subject: false,
                 motion: 3.,
                 frames: vec![vec![v * 35; 16]; 8],
                 fit: 7 - v,
@@ -917,6 +1104,7 @@ mod edit_tests {
         let shots: Vec<_> = [("a", 40), ("copy", 42), ("b", 100), ("c", 170)]
             .into_iter()
             .map(|(id, v)| Shot {
+                chroma: [128; 2], subject: false,
                 motion: 3.,
                 frames: vec![vec![v; 16]; 8],
                 fit: 1,

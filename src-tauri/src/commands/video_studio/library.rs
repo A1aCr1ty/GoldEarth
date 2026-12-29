@@ -52,18 +52,18 @@ pub fn usage(jobs: &[VideoJob]) -> HashMap<String, Usage> {
 // Metadata narrows the 36-shot analysis window. Unknown files remain eligible.
 const SCENES: &[&[&str]] = &[
     &[
-        "海边", "海岸", "沙滩", "海浪", "海岛", "大海", "海滩", "海面", "海湾", "ocean", "beach",
+        "海边", "海岸", "沙滩", "海浪", "海岛", "大海", "海滩", "海面", "海湾", "海水", "峡湾", "ocean", "beach",
     ],
     &["日落", "落日", "夕阳", "晚霞", "黄昏", "暮色", "sunset"],
     &["晨光", "日出", "清晨", "朝霞", "黎明", "sunrise"],
     &[
-        "山峰", "雪山", "峡谷", "山脉", "山川", "山顶", "高山", "mountain",
+        "山峰", "雪山", "峡谷", "山脉", "山川", "山顶", "高山", "山谷", "火山", "冰川", "山脊", "mountain",
     ],
-    &["湖泊", "湖面", "湖畔", "河流", "瀑布", "溪流", "lake"],
+    &["湖泊", "湖面", "湖畔", "河流", "瀑布", "溪流", "倒影", "盐沼", "湖水", "lake"],
     &["天空", "云海", "云层", "蓝天", "星空", "sky"],
     &["森林", "树林", "草原", "草地", "树木", "林间", "forest"],
     &[
-        "城市", "街道", "街头", "建筑", "古镇", "古城", "人文", "city",
+        "城市", "街道", "街头", "建筑", "古镇", "古城", "人文", "人物", "列车", "火车", "行人", "小镇", "city",
     ],
     &[
         "旅行",
@@ -127,10 +127,31 @@ pub fn affinity(a: &VideoAsset, cfg: &VideoConfig, topic: &str) -> (u8, u16) {
     (fit, scene)
 }
 
+pub fn subject(a: &VideoAsset, cfg: &VideoConfig) -> bool {
+    let e = cfg.catalog.get(&a.id);
+    let label = format!("{} {} {} {}", a.name,
+        Path::new(&a.path).parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy(),
+        e.map_or("", |v| v.alias.as_str()), e.map_or("", |v| v.group.as_str()));
+    ["人物","行人","背影","徒步","漫步","骑马","女孩","奔跑","脚步","列车","火车","机车","车窗","飞鸟","海鸥","船","滑翔","飞机","热气球","冲浪","小狗"]
+        .iter().any(|word| label.contains(word))
+}
+
+// A manual declaration applies to this file version only.
+pub fn filmed(cfg: &VideoConfig, asset: &VideoAsset) -> bool {
+    !asset.modified.is_empty() && cfg.catalog.get(&asset.id)
+        .is_some_and(|e| !e.removed && e.filmed == asset.modified)
+}
+
+pub fn filter_sources(cfg: &VideoConfig, assets: &mut Vec<VideoAsset>) {
+    if cfg.own_footage_only {
+        assets.retain(|a| a.kind == AssetKind::Audio || filmed(cfg, a));
+    }
+}
+
 pub fn rank(visuals: &mut Vec<VideoAsset>, jobs: &[VideoJob], cfg: &VideoConfig, automatic: bool) {
     let counts = usage(jobs);
     let mut seen = HashSet::new();
-    visuals.sort_by_key(|a| a.duplicate_of.is_some());
+    visuals.sort_by_key(|a| (automatic && !filmed(cfg, a), a.duplicate_of.is_some()));
     visuals.retain(|a| a.digest.as_ref().is_none_or(|d| seen.insert(d.clone())));
     let relevance: HashMap<_, _> = visuals
         .iter()
@@ -140,9 +161,10 @@ pub fn rank(visuals: &mut Vec<VideoAsset>, jobs: &[VideoJob], cfg: &VideoConfig,
         let history = counts.get(&a.id).copied().unwrap_or_default();
         (
             relevance[&a.id] == 0,
+            automatic && !filmed(cfg, a),
             history,
             std::cmp::Reverse(relevance[&a.id]),
-            a.kind != AssetKind::Image,
+            a.kind == AssetKind::Image,
             a.height < a.width,
             a.height.unwrap_or_default() < 1080,
             std::cmp::Reverse(a.modified.clone()),
@@ -152,7 +174,9 @@ pub fn rank(visuals: &mut Vec<VideoAsset>, jobs: &[VideoJob], cfg: &VideoConfig,
         use std::hash::{Hash, Hasher};
         let seed = jobs.iter().find(|j| j.status == "ready").map(|j| &j.id);
         for tier in visuals.chunk_by_mut(|a, b| {
-            relevance[&a.id] == relevance[&b.id]
+            filmed(cfg, a) == filmed(cfg, b)
+                && a.kind == b.kind
+                && relevance[&a.id] == relevance[&b.id]
                 && counts.get(&a.id) == counts.get(&b.id)
                 && (a.height < a.width) == (b.height < b.width)
                 && (a.height >= Some(1080)) == (b.height >= Some(1080))
@@ -167,6 +191,7 @@ pub fn rank(visuals: &mut Vec<VideoAsset>, jobs: &[VideoJob], cfg: &VideoConfig,
             let mut pos = 24;
             for i in 36..visuals.len() {
                 if visuals[i].kind == AssetKind::Video
+                    && (!filmed(cfg, &visuals[pos]) || filmed(cfg, &visuals[i]))
                     && relevance[&visuals[i].id] >= relevance[&visuals[pos].id]
                     && !counts.contains_key(&visuals[i].id)
                 {
@@ -177,6 +202,38 @@ pub fn rank(visuals: &mut Vec<VideoAsset>, jobs: &[VideoJob], cfg: &VideoConfig,
                     }
                 }
             }
+        }
+    }
+    if automatic && cfg.edit_style.montage() {
+        // Reserve a share of the analysis budget for moving subjects. Even a
+        // precise topic can otherwise fill all 36 places with similar scenery.
+        let mut active = Vec::new();
+        let mut views = Vec::new();
+        for asset in visuals.drain(..) {
+            let pool = if subject(&asset, cfg) { &mut active } else { &mut views };
+            pool.push(asset);
+        }
+        for pool in [&mut views, &mut active] {
+            pool.sort_by_cached_key(|a| (
+                relevance[&a.id] == 0,
+                counts.get(&a.id).copied().unwrap_or_default(),
+                a.kind != AssetKind::Video,
+                a.height.unwrap_or_default() < 720,
+                a.height < a.width,
+                std::cmp::Reverse(relevance[&a.id]),
+            ));
+        }
+        let mut active = active.into_iter();
+        let mut views = views.into_iter();
+        let every = if cfg.edit_style == EditStyle::Moments { 2 } else { 4 };
+        loop {
+            let next = if visuals.len() % every == 0 {
+                active.next().or_else(|| views.next())
+            } else {
+                views.next().or_else(|| active.next())
+            };
+            let Some(asset) = next else { break };
+            visuals.push(asset);
         }
     }
     if automatic && cfg.auto_manage_assets {
@@ -280,6 +337,14 @@ mod tests {
         }
     }
     #[test]
+    fn portrait_montage_keeps_room_for_people_and_views() {
+        let mut assets: Vec<_> = (0..55).map(|i| sample(&format!("雪山{i}"))).collect();
+        assets.extend((0..15).map(|i| sample(&format!("列车{i}"))));
+        let cfg = VideoConfig { edit_style: EditStyle::Vista, topic: "雪山".into(), ..Default::default() };
+        rank(&mut assets, &[], &cfg, true);
+        assert_eq!(assets[..36].iter().filter(|a| subject(a,&cfg)).count(),9);
+    }
+    #[test]
     fn verifies_equal_sizes_before_excluding_copies() {
         let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let mut seen = HashMap::new();
@@ -340,4 +405,22 @@ mod tests {
         assert_eq!(all.len(), 50);
         assert!(!all.iter().any(|a| a.id == "0"));
     }
+
+    #[test]
+    fn only_confirmed_file_versions_and_music_pass() {
+        let mut cfg = VideoConfig { own_footage_only: true, ..Default::default() };
+        let mut video = sample("v");
+        video.modified = "today".into();
+        cfg.catalog.entry("v".into()).or_default().filmed = "today".into();
+        let mut music = sample("m");
+        music.kind = AssetKind::Audio;
+        let mut assets = vec![video, sample("other"), music];
+        filter_sources(&cfg, &mut assets);
+        assert_eq!(assets.len(), 2);
+        assets[0].modified = "tomorrow".into();
+        filter_sources(&cfg, &mut assets);
+        assert_eq!(assets[0].id, "m");
+        assert_eq!(assets.len(), 1);
+    }
+
 }

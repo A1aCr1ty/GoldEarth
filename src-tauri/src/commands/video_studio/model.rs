@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VideoConfig {
+    pub auto_bgm: bool,
     pub edit_style: EditStyle,
     pub edit_mode: EditMode,
     pub natural_audio: bool,
@@ -17,6 +18,7 @@ pub struct VideoConfig {
     pub mail_address: String,
     pub auto_daily: bool,
     pub auto_select_assets: bool,
+    pub own_footage_only: bool,
     pub auto_manage_assets: bool,
     pub asset_pool_target: u32,
     pub publish_times: Vec<String>,
@@ -27,8 +29,6 @@ pub struct VideoConfig {
     pub douyin_cli_path: String,
     pub douyin_cli_args: String,
     pub douyin_bgm: String,
-    pub xhs_cli_path: String,
-    pub xhs_cli_args: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,12 +51,16 @@ pub enum EditStyle {
 }
 
 impl EditStyle {
+    pub fn montage(self) -> bool {
+        matches!(self, Self::Vista | Self::Moments)
+    }
+
     pub fn direction(self) -> &'static str {
         match self {
             Self::Balanced => "动静交替，结尾留白",
             Self::Sunset => "日落散步：优先保留一次完整运镜，前景揭示远景后停留，不虚构画面",
-            Self::Moments => "日常切片：保留开场动作，随后以短镜连接细节与环境，按照明暗、颜色和动作衔接",
-            Self::Vista => "辽阔风景：以天空、地平线或同向运动连接相邻镜头，交替呈现自然与人文",
+            Self::Moments => "日常切片：首镜看清动作起势与落点，随后短镜交替细节和环境。用相近色块承接动静变化，关注飞鸟、列车等主体的出入画方向，末镜优先回应开场动作。仅依据可见素材",
+            Self::Vista => "辽阔风景：相邻镜头保留一个视觉元素并换主体，例如云海接天空中的飞行物，再由倒影转到街景。优先匹配地平线高度和运动方向，中段短镜成组，尾段留给稳定远景。仅依据可见素材",
         }
     }
 }
@@ -64,6 +68,7 @@ impl EditStyle {
 impl Default for VideoConfig {
     fn default() -> Self {
         Self {
+            auto_bgm: true,
             edit_style: EditStyle::Balanced,
             edit_mode: EditMode::Fine,
             natural_audio: false,
@@ -77,6 +82,7 @@ impl Default for VideoConfig {
             mail_address: String::new(),
             auto_daily: false,
             auto_select_assets: true,
+            own_footage_only: false,
             auto_manage_assets: false,
             asset_pool_target: 500,
             publish_times: vec!["10:00".into(), "18:00".into()],
@@ -87,8 +93,6 @@ impl Default for VideoConfig {
             douyin_cli_path: String::new(),
             douyin_cli_args: String::new(),
             douyin_bgm: String::new(),
-            xhs_cli_path: String::new(),
-            xhs_cli_args: String::new(),
         }
     }
 }
@@ -101,8 +105,6 @@ impl VideoConfig {
         self.douyin_cli_path = self.douyin_cli_path.trim().into();
         self.douyin_cli_args = self.douyin_cli_args.trim().into();
         self.douyin_bgm = self.douyin_bgm.trim().chars().take(60).collect();
-        self.xhs_cli_path = self.xhs_cli_path.trim().into();
-        self.xhs_cli_args = self.xhs_cli_args.trim().into();
         self.bgm_asset_id = self.bgm_asset_id.take().and_then(|id| {
             let id = id.trim().to_string();
             (!id.is_empty()).then_some(id)
@@ -174,6 +176,7 @@ pub struct VideoClip {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VideoPlan {
+    pub edit_style: EditStyle,
     pub series_topic: Option<String>,
     pub visual_review: Option<String>,
     pub title: String,
@@ -181,6 +184,8 @@ pub struct VideoPlan {
     pub tags: Vec<String>,
     pub clips: Vec<VideoClip>,
     pub bgm_asset_id: Option<String>,
+    pub bgm_start_seconds: f64,
+    pub platform_bgm: Option<String>,
     pub bgm_reason: String,
     pub search_queries: Vec<String>,
 }
@@ -224,10 +229,6 @@ pub struct VideoJob {
     pub publish_status: String,
     pub publish_message: Option<String>,
     pub published_at: Option<String>,
-    #[serde(default)]
-    pub xhs_publish_status: String,
-    #[serde(default)]
-    pub xhs_publish_message: Option<String>,
 }
 
 impl VideoJob {
@@ -256,8 +257,6 @@ impl VideoJob {
             publish_status: "not_ready".into(),
             publish_message: None,
             published_at: None,
-            xhs_publish_status: String::new(),
-            xhs_publish_message: None,
         }
     }
 }
@@ -347,4 +346,5 @@ pub struct CatalogEntry{
     pub alias:String,
     pub group:String,
     pub removed:bool,
+    pub filmed: String,
 }

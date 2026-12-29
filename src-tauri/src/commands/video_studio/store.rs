@@ -345,6 +345,14 @@ async fn index_directory(
     relative.sort_by_cached_key(|p| {
         std::cmp::Reverse(fs::metadata(root.join(p)).and_then(|m| m.modified()).ok())
     });
+    // A large 4K folder can push every portrait collection out of the index.
+    // Keep recent files within each folder and retain indexed catalog entries.
+    if config.edit_style.montage() && relative.len() > limit {
+        spread_folders(&mut relative, &root, config);
+    }
+    if !config.auto_select_assets {
+        relative.sort_by_cached_key(|p| !cache.contains_key(&display_path(&root.join(p))));
+    }
     let sources: HashMap<String, VideoAsset> = remembered
         .into_iter()
         .map(|asset| (asset.path.clone(), asset))
@@ -517,6 +525,37 @@ fn sync_index_follows_files_without_touching_originals() {
     fs::remove_file(root.join("sample.tmp")).unwrap();
     fs::remove_dir(&root).unwrap();
     assert!(collect(&root, &root, 0, &mut files).is_err());
+}
+
+#[test]
+fn folder_spread_keeps_recent_order_without_starving_smaller_collections() {
+    let mut files = ["a/new.mp4","a/old.mp4","b/sub/view.mp4","c/track.mp3"].map(PathBuf::from);
+    spread_folders(&mut files,Path::new("."),&VideoConfig::default());
+    assert_eq!(files,["c/track.mp3","a/new.mp4","b/sub/view.mp4","a/old.mp4"].map(PathBuf::from));
+}
+
+fn spread_folders(files: &mut [PathBuf], root: &Path, cfg: &VideoConfig) {
+    let mut counts = HashMap::<PathBuf, usize>::new();
+    let mut ranked = Vec::with_capacity(files.len());
+    for path in files.iter_mut() {
+        let p = std::mem::take(path);
+        let priority = if kind_of(&p) == Some(AssetKind::Audio)
+            || cfg.catalog.contains_key(&asset_id(&display_path(&root.join(&p))))
+        {
+            0
+        } else {
+            let parent = p.parent().unwrap_or(Path::new(""));
+            let folder = parent.iter().next().map(PathBuf::from).unwrap_or_default();
+            let n = counts.entry(folder).or_default();
+            *n += 1;
+            *n
+        };
+        ranked.push((priority, p));
+    }
+    ranked.sort_by_key(|item| item.0);
+    for (slot, (_, p)) in files.iter_mut().zip(ranked) {
+        *slot = p;
+    }
 }
 
 pub fn ensure_music(

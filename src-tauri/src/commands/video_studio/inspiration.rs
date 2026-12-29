@@ -18,7 +18,6 @@ pub struct Idea {
     pub hook: &'static str,
     pub angle: &'static str,
     pub note: String,
-    pub sign: Zodiac,
 }
 
 fn next_sign(done: &[&VideoJob]) -> Zodiac {
@@ -41,26 +40,19 @@ fn next_sign(done: &[&VideoJob]) -> Zodiac {
         .unwrap()
 }
 
-pub fn vary_tags(tags: &mut Vec<String>, sign: Zodiac, hook: &str, history: &[VideoJob]) {
-    let mut result = vec![sign.name().to_owned(), hook.to_owned()];
-    let recent: Vec<_> = history
-        .iter()
-        .filter(|j| j.status == "ready")
-        .take(7)
-        .flat_map(|j| &j.tags)
-        .map(|tag| tag.trim().trim_start_matches('#').to_lowercase())
-        .collect();
+pub fn content_tags(tags: &mut Vec<String>, topic: &str) {
+    let mut result = Vec::<String>::new();
     for raw in tags.iter() {
         let tag = raw.trim().trim_start_matches('#').trim();
-        if !tag.is_empty()
-            && !recent.contains(&tag.to_lowercase())
-            && !result
-                .iter()
-                .any(|t| t.to_lowercase() == tag.to_lowercase())
-            && !Zodiac::ALL.iter().any(|z| z.name() == tag)
-        {
-            result.push(tag.to_owned());
+        if tag.is_empty() || tag.chars().count() > 16 || tag.contains('#')
+            || tag.chars().any(char::is_whitespace)
+            || (!topic.contains(tag) && (Zodiac::ALL.iter().any(|z| z.name() == tag)
+                || ANGLES.iter().any(|a| a.0 == tag)))
+            || result.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+            continue;
         }
+        result.push(tag.to_owned());
+        if result.len() == 3 { break; }
     }
     *tags = result;
 }
@@ -121,12 +113,11 @@ pub async fn today(app: &tauri::AppHandle, history: &[VideoJob]) -> Idea {
         hook,
         angle,
         note: notes.join(" · "),
-        sign,
     }
 }
 
 #[test]
-fn rotates_signs_and_filters_recent_tags() {
+fn rotates_private_ideas_but_keeps_relevant_tags() {
     let mut history = Vec::new();
     for sign in Zodiac::ALL {
         assert_eq!(next_sign(&history.iter().collect::<Vec<_>>()), sign);
@@ -141,6 +132,7 @@ fn rotates_signs_and_filters_recent_tags() {
         Zodiac::Aries
     );
     let mut tags = vec!["#旅行".into(), "海边".into(), "#海边".into()];
-    vary_tags(&mut tags, Zodiac::Aries, "拾色", &history);
-    assert_eq!(tags, [Zodiac::Aries.name(), "拾色", "海边"]);
+    tags.extend(["白羊座".into(), "回望".into()]);
+    content_tags(&mut tags, "旅行");
+    assert_eq!(tags, ["旅行", "海边"]);
 }

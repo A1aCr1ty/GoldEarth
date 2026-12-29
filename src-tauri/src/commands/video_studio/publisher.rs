@@ -13,15 +13,12 @@ use std::{
 use tauri::{AppHandle, Manager};
 
 static DOUYIN_RUNNING: AtomicBool = AtomicBool::new(false);
-static XHS_RUNNING: AtomicBool = AtomicBool::new(false);
-static XHS_LOGIN_RUNNING: AtomicBool = AtomicBool::new(false);
 static DOUYIN_LOGIN_RUNNING: AtomicBool = AtomicBool::new(false);
 static ENV_SETUP_LOCK: Lazy<tokio::sync::Mutex<()>> = Lazy::new(|| tokio::sync::Mutex::new(()));
 static SYSTEM_PYTHON_CACHE: Lazy<parking_lot::Mutex<Option<PathBuf>>> =
     Lazy::new(|| parking_lot::Mutex::new(None));
 const DOUYIN_TIMEOUT_SECS: u64 = 15 * 60;
 const DOUYIN_SCRIPT_NAME: &str = "douyin_upload_cli.py";
-const XHS_SCRIPT_NAME: &str = "xhs_upload_cli.py";
 const DOUYIN_ACCOUNT: &str = "main";
 
 struct DouyinLoginGuard;
@@ -35,20 +32,6 @@ struct DouyinGuard;
 impl Drop for DouyinGuard {
     fn drop(&mut self) {
         DOUYIN_RUNNING.store(false, Ordering::SeqCst);
-    }
-}
-
-struct XhsGuard;
-impl Drop for XhsGuard {
-    fn drop(&mut self) {
-        XHS_RUNNING.store(false, Ordering::SeqCst);
-    }
-}
-
-struct XhsLoginGuard;
-impl Drop for XhsLoginGuard {
-    fn drop(&mut self) {
-        XHS_LOGIN_RUNNING.store(false, Ordering::SeqCst);
     }
 }
 
@@ -209,6 +192,20 @@ fn apply_bgm_output(
     true
 }
 
+fn confirmed(summary: &str) -> bool {
+    summary.split_once("平台状态：").is_some_and(|(_, rest)| {
+        rest.split(['；', ';', '｜']).next().is_some_and(|v| v.trim() == "已发布")
+    })
+}
+
+#[test]
+fn submission_is_not_confirmation() {
+    assert!(confirmed("平台状态：已发布；使用 BGM：原声"));
+    for text in ["", "抖音发布成功", "平台状态：审核中", "平台状态：已提交", "平台状态：已发布失败"] {
+        assert!(!confirmed(text));
+    }
+}
+
 pub async fn upload_douyin(
     app: &AppHandle,
     mut job: VideoJob,
@@ -250,6 +247,16 @@ pub async fn upload_douyin(
     save_job(app, &job)?;
 
     let mut command = publisher_command(app, &config.douyin_cli_path, &args)?;
+    if let Some(plan) = &job.plan {
+        command.env("GOLDEARTH_EDIT_STYLE", match plan.edit_style {
+            super::model::EditStyle::Vista => "vista",
+            super::model::EditStyle::Moments => "moments",
+            _ => "other",
+        });
+    }
+    if !config.ffmpeg_path.trim().is_empty() {
+        command.env("GOLDEARTH_FFMPEG", store::tool_path(&config.ffmpeg_path, "ffmpeg"));
+    }
 
     let started_at = std::time::SystemTime::now();
     let result = tokio::time::timeout(Duration::from_secs(DOUYIN_TIMEOUT_SECS), command.output()).await;
@@ -264,7 +271,8 @@ pub async fn upload_douyin(
     match result {
         Err(_) => {
             let message = "抖音 CLI 上传超时（15 分钟），已终止本地进程。重试前请先到抖音确认是否已发布，避免重复。".to_string();
-            job.publish_status = "publish_failed".into();
+            job.publish_status = "unknown".into();
+            job.published_at = None;
             job.publish_message = Some(message.clone());
             save_job(app, &job)?;
             Err(message)
@@ -285,12 +293,13 @@ pub async fn upload_douyin(
                 .next_back()
                 .map(|line| tail_chars(line, 120))
                 .unwrap_or_default();
-            job.publish_status = "published".into();
-            job.published_at = Some(now);
-            let mut message = if summary.is_empty() {
-                "抖音 CLI 上传成功（退出码 0），已按本地状态记录为已发布".to_string()
+            let verified = confirmed(&summary);
+            job.publish_status = if verified { "published" } else { "unknown" }.into();
+            job.published_at = verified.then_some(now);
+            let mut message = if verified {
+                format!("抖音回执 · {summary}")
             } else {
-                format!("抖音 CLI 上传成功（退出码 0）：{summary}")
+                format!("上传程序已结束，请先在抖音作品管理核对审核状态与可见范围，勿重复提交。{summary}")
             };
             message.push_str(bgm_note);
             job.publish_message = Some(message);
@@ -322,97 +331,6 @@ pub async fn upload_douyin(
             Ok(job)
         }
     }
-}
-
-pub fn build_xhs_args(
-    template: &str,
-    job: &VideoJob,
-    assets: &[VideoAsset],
-) -> Result<Vec<String>, String> {
-    build_douyin_args(template, job, assets, "")
-}
-
-pub async fn upload_xiaohongshu(app: &AppHandle, mut job: VideoJob) -> Result<VideoJob, String> {
-    if job.status != "ready" {
-        return Err("请先等待成片导出完成再上传小红书".into());
-    }
-    job.output_path
-        .as_deref()
-        .filter(|path| std::path::Path::new(path).is_file())
-        .ok_or("找不到成片文件，请检查本地文件是否存在")?;
-    if XHS_LOGIN_RUNNING.load(Ordering::SeqCst) {
-        return Err("小红书登录窗口尚未关闭，请先完成扫码登录后再上传".into());
-    }
-    let mut config = store::config(app);
-    let python = ensure_cli_python(app, &config, &config.xhs_cli_path, XHS_SCRIPT_NAME).await?;
-    config.xhs_cli_path = python;
-    if config.xhs_cli_path.trim().is_empty() {
-        return Err("请先在小红书 CLI 设置中配置程序路径与参数模板".into());
-    }
-    let args = build_xhs_args(&config.xhs_cli_args, &job, &store::remembered_sources(app))?;
-    XHS_RUNNING
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .map_err(|_| "已有小红书上传任务正在执行，请等待完成")?;
-    let _guard = XhsGuard;
-
-    job.xhs_publish_status = "uploading".into();
-    job.xhs_publish_message = Some("正在通过小红书专用持久化会话上传（单次发布防风控，请勿关闭弹出窗口）…".into());
-    job.updated_at = chrono::Local::now().to_rfc3339();
-    save_job(app, &job)?;
-
-    let mut command = publisher_command(app, &config.xhs_cli_path, &args)?;
-
-    let result = tokio::time::timeout(Duration::from_secs(DOUYIN_TIMEOUT_SECS), command.output()).await;
-    job.updated_at = chrono::Local::now().to_rfc3339();
-    match result {
-        Err(_) => {
-            job.xhs_publish_status = "publish_failed".into();
-            job.xhs_publish_message = Some("小红书上传超时（15 分钟），已终止本地进程；重试前请先到小红书「笔记管理」核实是否已发布".into());
-            save_job(app, &job)?;
-            return Err(job.xhs_publish_message.clone().unwrap());
-        }
-        Ok(Err(error)) => {
-            let message = format!("无法启动小红书 CLI（{}）：{error}", config.xhs_cli_path);
-            job.xhs_publish_status = "publish_failed".into();
-            job.xhs_publish_message = Some(message.clone());
-            save_job(app, &job)?;
-            return Err(message);
-        }
-        Ok(Ok(output)) if output.status.success() => {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let summary = stdout
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .next_back()
-                .map(|line| tail_chars(line, 120))
-                .unwrap_or_default();
-            job.xhs_publish_status = "published".into();
-            job.xhs_publish_message = Some(if summary.is_empty() {
-                "小红书上传成功（退出码 0）".into()
-            } else {
-                format!("小红书上传成功：{summary}")
-            });
-        }
-        Ok(Ok(output)) => {
-            let stderr = tail_chars(&String::from_utf8_lossy(&output.stderr), 600);
-            let stdout = tail_chars(&String::from_utf8_lossy(&output.stdout), 600);
-            let detail = if stderr.is_empty() { stdout } else { stderr };
-            let code = output
-                .status
-                .code()
-                .map(|code| code.to_string())
-                .unwrap_or_else(|| "异常终止".into());
-            job.xhs_publish_status = "publish_failed".into();
-            job.xhs_publish_message = Some(if detail.is_empty() {
-                format!("小红书上传未完成（退出码 {code}），请检查登录态或是否触发安全验证")
-            } else {
-                format!("小红书上传未完成（退出码 {code}）：{detail}")
-            });
-        }
-    }
-    save_job(app, &job)?;
-    Ok(job)
 }
 
 fn script_path_from_template(template: &str, label: &str) -> Result<PathBuf, String> {
@@ -460,6 +378,52 @@ fn publisher_command(
     Ok(command)
 }
 
+// Only use the bundled, read-only chart command with an existing account.
+// Never start an installer, scan for credentials or open a login prompt here.
+pub(super) async fn music_chart(app: &AppHandle, cfg: &VideoConfig) -> Vec<String> {
+    if !cfg.auto_bgm || !cfg.edit_style.montage() || !cfg.douyin_bgm.trim().is_empty()
+        || DOUYIN_RUNNING.load(Ordering::SeqCst) || DOUYIN_LOGIN_RUNNING.load(Ordering::SeqCst) {
+        return vec![];
+    }
+    read_creator(app, cfg, "--music-chart", "CHART=", 18).await.unwrap_or_default()
+}
+
+pub(super) async fn report(app: &AppHandle) -> Result<serde_json::Value, String> {
+    if DOUYIN_RUNNING.load(Ordering::SeqCst) || DOUYIN_LOGIN_RUNNING.load(Ordering::SeqCst) {
+        return Err("请等上传或登录结束后再复盘".into());
+    }
+    read_creator(app, &store::config(app), "--work-report", "REPORT=", 75).await
+}
+
+async fn read_creator<T: serde::de::DeserializeOwned>(
+    app: &AppHandle, cfg: &VideoConfig, flag: &str, prefix: &str, seconds: u64,
+) -> Result<T, String> {
+    let dir = store::data_dir(app)?;
+    let account = flag_value(&cfg.douyin_cli_args, "--account", DOUYIN_ACCOUNT);
+    let legacy = cfg.douyin_cli_args.replace('\\', "/").contains("/douyin-upload-cli/douyin_upload_cli.py")
+        && cfg.douyin_cli_path.replace('\\', "/").ends_with("/social-auto-upload/.venv/Scripts/python.exe");
+    if !account.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        || (!legacy && !dir.join("publisher-profiles").join(format!("douyin-{account}")).is_dir()) {
+        return Err("请先在创作设置中登录抖音".into());
+    }
+    let scripts = publisher_script_dir(app)?;
+    let mut args = vec![scripts.join(DOUYIN_SCRIPT_NAME).to_string_lossy().into_owned(),
+        "--account".into(), account, flag.into()];
+    if legacy {
+        args.push("--legacy-account".into());
+    }
+    let python = default_python_path(app);
+    let mut cmd = publisher_command(app, &python.to_string_lossy(), &args)?;
+    let out = tokio::time::timeout(Duration::from_secs(seconds), cmd.output()).await
+        .map_err(|_| "读取抖音数据超时")?.map_err(|_| "无法启动内置发布环境，请在创作设置检查安装")?;
+    if !out.status.success() {
+        return Err("无法读取创作者中心，请检查登录、内置环境和作品管理的导出权限".into());
+    }
+    String::from_utf8_lossy(&out.stdout).lines().find_map(|line|
+        serde_json::from_str::<T>(line.strip_prefix(prefix)?).ok()
+    ).ok_or_else(|| "作品数据格式已变化，请到创作者中心核对".into())
+}
+
 async fn run_probe(program: &str, args: &[&str], timeout_secs: u64) -> std::io::Result<std::process::Output> {
     let mut command = tokio::process::Command::new(program);
     command
@@ -494,71 +458,6 @@ async fn run_setup_step(program: &str, args: &[String], timeout_secs: u64) -> Re
         .await
         .map_err(|_| format!("环境初始化步骤超时：{program}"))?
         .map_err(|error| format!("无法启动 {program}：{error}"))
-}
-
-pub async fn login_xiaohongshu(app: &AppHandle) -> Result<String, String> {
-    if XHS_RUNNING.load(Ordering::SeqCst) {
-        return Err("小红书上传任务正在执行，请完成后再扫码登录".into());
-    }
-    XHS_LOGIN_RUNNING
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .map_err(|_| "小红书登录窗口已经打开，请在浏览器窗口中扫码")?;
-    let _guard = XhsLoginGuard;
-
-    let mut config = store::config(app);
-    let python = ensure_cli_python(app, &config, &config.xhs_cli_path, XHS_SCRIPT_NAME).await?;
-    config.xhs_cli_path = python;
-    if config.xhs_cli_path.trim().is_empty() {
-        return Err("请先在小红书 CLI 设置中配置程序路径".into());
-    }
-    let script = script_path_from_template(&config.xhs_cli_args, "小红书")?;
-    let args = vec![
-        script.to_string_lossy().to_string(),
-        "--login".into(),
-        "--timeout".into(),
-        "300".into(),
-    ];
-    let mut command = publisher_command(app, &config.xhs_cli_path, &args)?;
-
-    let result = tokio::time::timeout(Duration::from_secs(330), command.output()).await;
-    match result {
-        Err(_) => Err("小红书扫码登录超时（5 分半），已关闭登录进程；如浏览器窗口仍在请手动关闭后重试".into()),
-        Ok(Err(error)) => Err(format!("无法启动小红书登录流程：{error}")),
-        Ok(Ok(output)) if output.status.success() => {
-            Ok("小红书扫码登录成功，专用浏览器登录档案已更新".into())
-        }
-        Ok(Ok(output)) => {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let last_log = stdout
-                .lines()
-                .map(str::trim)
-                .filter(|line| line.contains("[xhs-upload]"))
-                .next_back()
-                .map(|line| tail_chars(line, 160))
-                .unwrap_or_else(|| tail_chars(&String::from_utf8_lossy(&output.stderr), 160));
-            Err(format!("小红书登录未完成：{last_log}"))
-        }
-    }
-}
-
-pub async fn check_xiaohongshu_auth(app: &AppHandle) -> Result<bool, String> {
-    if XHS_RUNNING.load(Ordering::SeqCst) || XHS_LOGIN_RUNNING.load(Ordering::SeqCst) {
-        return Err("小红书上传或登录窗口正在运行，请完成后再检查登录状态".into());
-    }
-    let mut config = store::config(app);
-    let python = ensure_cli_python(app, &config, &config.xhs_cli_path, XHS_SCRIPT_NAME).await?;
-    config.xhs_cli_path = python;
-    if config.xhs_cli_path.trim().is_empty() {
-        return Err("请先在小红书 CLI 设置中配置程序路径".into());
-    }
-    let script = script_path_from_template(&config.xhs_cli_args, "小红书")?;
-    let args = vec![script.to_string_lossy().to_string(), "--check".into()];
-    let mut command = publisher_command(app, &config.xhs_cli_path, &args)?;
-    let output = tokio::time::timeout(Duration::from_secs(120), command.output())
-        .await
-        .map_err(|_| "检查小红书登录状态超时".to_string())?
-        .map_err(|e| format!("无法启动小红书状态检查：{e}"))?;
-    Ok(output.status.success())
 }
 
 pub async fn login_douyin(app: &AppHandle) -> Result<String, String> {
@@ -661,7 +560,7 @@ fn publisher_script_dir(app: &AppHandle) -> Result<PathBuf, String> {
     }
     candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/video-publisher"));
     for dir in &candidates {
-        if dir.join(DOUYIN_SCRIPT_NAME).is_file() && dir.join(XHS_SCRIPT_NAME).is_file() {
+        if dir.join(DOUYIN_SCRIPT_NAME).is_file() {
             return Ok(clean_path(dir.clone()));
         }
     }
@@ -745,13 +644,6 @@ fn default_douyin_args(script: &Path) -> String {
     )
 }
 
-fn default_xhs_args(script: &Path) -> String {
-    format!(
-        "\"{}\" --file \"{{video}}\" --title \"{{title}}\" --desc \"{{body}}\" --tags \"{{tags}}\"",
-        clean_path(script.to_path_buf()).display()
-    )
-}
-
 fn broken_executable(value: &str) -> bool {
     let value = value.trim();
     if value.is_empty() {
@@ -784,14 +676,8 @@ pub fn hydrate_cli_config(app: &AppHandle, config: &mut VideoConfig) {
     if script_template_broken(&config.douyin_cli_args, DOUYIN_SCRIPT_NAME) {
         config.douyin_cli_args = default_douyin_args(&dir.join(DOUYIN_SCRIPT_NAME));
     }
-    if script_template_broken(&config.xhs_cli_args, XHS_SCRIPT_NAME) {
-        config.xhs_cli_args = default_xhs_args(&dir.join(XHS_SCRIPT_NAME));
-    }
     if broken_executable(&config.douyin_cli_path) {
         config.douyin_cli_path = default_python_path(app).to_string_lossy().to_string();
-    }
-    if broken_executable(&config.xhs_cli_path) {
-        config.xhs_cli_path = default_python_path(app).to_string_lossy().to_string();
     }
 }
 
@@ -990,11 +876,11 @@ async fn ensure_cli_python(
     configured_program: &str,
     script_name: &str,
 ) -> Result<String, String> {
-    let uses_builtin = if script_name == DOUYIN_SCRIPT_NAME {
-        config.douyin_cli_args.contains(DOUYIN_SCRIPT_NAME)
-    } else {
-        config.xhs_cli_args.contains(XHS_SCRIPT_NAME)
-    };
+    let uses_builtin = script_name == DOUYIN_SCRIPT_NAME
+        && publisher_script_dir(app).ok().is_some_and(|dir| {
+            split_args(&config.douyin_cli_args).ok().and_then(|tokens| tokens.first().cloned())
+                .is_some_and(|path| Path::new(&path) == dir.join(script_name))
+        });
     if !uses_builtin {
         return Ok(configured_program.trim().to_string());
     }
@@ -1007,9 +893,6 @@ async fn ensure_cli_python(
     if saved.douyin_cli_args.contains(DOUYIN_SCRIPT_NAME) {
         saved.douyin_cli_path = venv_str.clone();
     }
-    if saved.xhs_cli_args.contains(XHS_SCRIPT_NAME) {
-        saved.xhs_cli_path = venv_str.clone();
-    }
     let _ = store::save_config(app, saved);
     Ok(venv_str)
 }
@@ -1021,9 +904,6 @@ pub async fn setup_publisher_env(app: &AppHandle) -> Result<PublisherEnvStatus, 
     let mut saved = store::config(app);
     if saved.douyin_cli_args.contains(DOUYIN_SCRIPT_NAME) {
         saved.douyin_cli_path = venv_str.clone();
-    }
-    if saved.xhs_cli_args.contains(XHS_SCRIPT_NAME) {
-        saved.xhs_cli_path = venv_str.clone();
     }
     store::save_config(app, saved)?;
     Ok(PublisherEnvStatus {
@@ -1104,11 +984,11 @@ pub fn mark_published(app: &AppHandle, mut job: VideoJob) -> Result<VideoJob, St
             | "publish_failed"
             | "published"
     ) {
-        return Err("请先把完整成片交给小红书创作者页".into());
+        return Err("请先确认成片已在平台发布".into());
     }
     job.publish_status = "published".into();
     job.published_at = Some(chrono::Local::now().to_rfc3339());
-    job.publish_message = Some("由用户确认已在小红书发布；此处仅记录本地状态".into());
+    job.publish_message = Some("用户已核对平台发布结果，仅记录本地状态".into());
     job.updated_at = chrono::Local::now().to_rfc3339();
     save_job(app, &job)?;
     Ok(job)
@@ -1182,11 +1062,7 @@ mod tests {
         assert!(expanded.contains(&"D:\\成片目录\\final video.mp4".to_string()));
         assert!(expanded.windows(2).any(|pair| pair == ["--bgm", ""]));
 
-        let xhs = default_xhs_args(&dir.join(XHS_SCRIPT_NAME));
-        let xhs_tokens = split_args(&xhs).unwrap();
-        assert_eq!(xhs_tokens[0], "D:\\发布工具目录\\内置脚本\\xhs_upload_cli.py");
         assert!(!script_template_broken("custom-tool --file {video}", DOUYIN_SCRIPT_NAME));
-        assert!(script_template_broken(&xhs, XHS_SCRIPT_NAME));
     }
 
     #[test]
