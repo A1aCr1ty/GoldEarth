@@ -281,6 +281,8 @@ pub struct VideoSnapshot {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GenerateInput {
+    /// A one-off local study. Never persisted to the daily schedule.
+    pub trial_style: Option<EditStyle>,
     pub parts: Option<usize>,
     pub place: Option<String>,
     pub topic: Option<String>,
@@ -290,6 +292,7 @@ pub struct GenerateInput {
 impl Default for GenerateInput {
     fn default() -> Self {
         Self {
+            trial_style: None,
             parts: None,
             place: None,
             topic: None,
@@ -340,6 +343,18 @@ pub fn due_slots(
 }
 
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VisualCue {
+    pub modified: String,
+    pub at: f64,
+    pub label: String,
+    #[serde(default)]
+    pub action: bool,
+    /// Horizontal centre of the portrait crop in source coordinates.
+    #[serde(default, rename = "focusX", skip_serializing_if = "Option::is_none")]
+    pub focus_x: Option<f64>,
+}
+
 #[derive(Clone,Debug,Default,serde::Serialize,serde::Deserialize)]
 #[serde(default)]
 pub struct CatalogEntry{
@@ -347,4 +362,6 @@ pub struct CatalogEntry{
     pub group:String,
     pub removed:bool,
     pub filmed: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cue: Option<VisualCue>,
 }

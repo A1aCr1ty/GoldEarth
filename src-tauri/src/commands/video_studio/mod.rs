@@ -50,6 +50,12 @@ pub async fn video_studio_catalog(
         let mut entry = entry.ok_or("缺少目录信息")?;
         entry.alias = entry.alias.trim().chars().take(150).collect();
         entry.group = entry.group.trim().chars().take(60).collect();
+        if let Some(cue) = &mut entry.cue {
+            cue.label = cue.label.trim().chars().take(24).collect();
+            if !library::valid_cue(asset, cue) {
+                return Err("请选择当前视频内的有效时间，或清除动作标记".into());
+            }
+        }
         cfg.catalog.insert(id, entry);
         store::save_config(&app, cfg)?;
     }
@@ -79,7 +85,7 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 const REFERENCE_URL: &str =
     "https://www.douyin.com/user/MS4wLjABAAAAcaILCeLq5nrZqinxS0vf5mNIo_56cvtpuW--SHyi7E4";
 const REFERENCE_STATUS: &str =
-    "参考公开的 12 秒风景作品，围绕一处自然光影组织镜头。照片优先，短视频穿插，安静收尾。";
+    "从动作开场，接到画面中更大的变化，再用色彩或运动串起风景。";
 
 struct RunGuard;
 impl Drop for RunGuard {
@@ -121,6 +127,14 @@ pub async fn video_studio_douyin_report(app: AppHandle) -> Result<serde_json::Va
 }
 
 #[tauri::command]
+pub async fn video_studio_song_choices(app: AppHandle, job_id: String) -> Result<serde_json::Value, String> {
+    let job = store::jobs(&app).into_iter()
+        .find(|job| job.id == job_id && job.status == "ready" && !job.title.trim().is_empty())
+        .ok_or("请先完成剪辑并保存标题")?;
+    publisher::song_choices(&app, &job).await
+}
+
+#[tauri::command]
 pub async fn video_studio_status(app: AppHandle) -> Result<VideoSnapshot, String> {
     snapshot(&app).await
 }
@@ -136,8 +150,8 @@ pub async fn video_studio_configure(
 }
 
 #[tauri::command]
-pub async fn video_studio_thumbnail(app: AppHandle, id: String) -> Result<String, String> {
-    library::thumbnail(&app, &id).await
+pub async fn video_studio_thumbnail(app: AppHandle, id: String, at: Option<f64>) -> Result<String, String> {
+    library::thumbnail(&app, &id, at).await
 }
 
 #[tauri::command]
@@ -170,12 +184,14 @@ fn ensure_local_bgm(
 async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guard: RunGuard) {
     let result = async {
         update_job(&app, &mut job, "planning")?;
-        let config = store::config(&app);
+        let mut config = store::config(&app);
+        if let Some(style) = input.trial_style {
+            apply_trial(&mut config, style)?;
+        }
         if store::ffmpeg_version(&config).await.is_none() {
             return Err("未检测到 FFmpeg，请先安装并在创作设置中选择 ffmpeg.exe".into());
         }
         let mut all = store::scan(&app, &config).await?;
-        let mut config = config;
         ensure_local_bgm(&store::data_dir(&app)?, &mut config, &mut all)?;
         library::filter_sources(&config, &mut all);
         if config.own_footage_only && (!all.iter().any(|a| a.kind != AssetKind::Audio)
@@ -234,14 +250,18 @@ async fn generate(app: AppHandle, mut job: VideoJob, input: GenerateInput, _guar
                 .cloned(),
         );
         let topic = config.topic.as_str();
-        let chart = publisher::music_chart(&app, &config).await;
+        let chart = if input.trial_style.is_some() {
+            Vec::new()
+        } else {
+            publisher::music_chart(&app, &config).await
+        };
         if !chart.is_empty() {
             let root = store::data_dir(&app)?.join("jobs");
             candidates.extend(music::saved_tracks(&root, &history, &config, &chart, None).await);
         }
         let mut plan =
-            planner::create_plan(&config, &candidates, topic, &library::usage(&history), &chart).await?;
-        planner::refine_copy(&mut plan, &base, &previous_titles);
+            planner::create_plan(&config, &candidates, topic, &history, &chart).await?;
+        planner::refine_copy(&mut plan, &config, &candidates, &previous_titles);
         if use_h3 {
             h3::animate_plan(&app, &config, &mut job, &mut plan, &mut candidates).await?;
         } else if let Some(id) = &config.vision_agent_id {
@@ -291,8 +311,12 @@ async fn export_plan(app: &AppHandle, job: &mut VideoJob, config: &VideoConfig, 
         .map(|clip| clip.end_seconds - clip.start_seconds)
         .sum();
     if !config.edit_style.montage() || plan.series_topic.is_some() {
-        let energy = planner::music_energy(config, &bgm.path, seconds.max(1.)).await.unwrap_or_default();
+        let energy = planner::music_energy_at(config, &bgm.path, plan.bgm_start_seconds, seconds.max(1.)).await.unwrap_or_default();
         planner::sync_order(config, candidates, &mut plan, &energy);
+    }
+    // Keep explicit framing when an optional vision review changes clip order.
+    if plan.series_topic.is_none() {
+        planner::apply_framing(&mut plan, config, candidates);
     }
     job.title = plan.title.clone();
     job.description = plan.description.clone();
@@ -322,12 +346,27 @@ async fn export_plan(app: &AppHandle, job: &mut VideoJob, config: &VideoConfig, 
     Ok(())
 }
 
+fn apply_trial(config: &mut VideoConfig, style: model::EditStyle) -> Result<(), String> {
+    config.duration_seconds = match style {
+        model::EditStyle::Moments => 13,
+        model::EditStyle::Vista => 17,
+        _ => return Err("试剪仅支持日常切片和辽阔风景".into()),
+    };
+    config.edit_style = style;
+    config.edit_mode = model::EditMode::Fine;
+    config.vision_agent_id = None;
+    Ok(())
+}
+
 fn start_generation(
     app: AppHandle,
     input: GenerateInput,
     slot: Option<String>,
 ) -> Result<VideoJob, String> {
     let config = store::config(&app);
+    if input.trial_style.is_some() && (slot.is_some() || input.parts.is_some()) {
+        return Err("试剪只用于手动制作的单条作品".into());
+    }
     if config.source_dir.is_empty() {
         return Err("请先选择夸克同步文件夹".into());
     }
@@ -379,6 +418,9 @@ pub async fn video_studio_revise(
     }
     let previous = job.clone();
     let mut config = store::config(&app);
+    if let Some(original) = &previous.plan {
+        config.edit_style = original.edit_style;
+    }
     let mut assets = store::scan(&app, &config).await?;
     ensure_local_bgm(&store::data_dir(&app)?, &mut config, &mut assets)?;
     for asset in &mut assets {
@@ -572,7 +614,10 @@ pub async fn video_studio_regenerate_copy(
     } else if generated.series_topic.is_some() {
         return Err("请先启用镜头分析，再按本段画面重写文案".into());
     } else {
-        planner::refine_copy(&mut generated, &config.topic, &previous_titles);
+        // The vision pass uses exported-clip IDs. For a local rewrite keep
+        // the original asset IDs so we can read version-matched cues.
+        generated = job.plan.clone().ok_or("缺少原始剪辑单")?;
+        planner::refine_copy(&mut generated, &config, &store::cached_assets(&app), &previous_titles);
     }
     inspiration::content_tags(&mut generated.tags, &config.topic);
     replace_copy(&mut job, &generated);
@@ -742,6 +787,34 @@ pub fn start_scheduler(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trial_preserves_local_preferences_and_is_not_a_scheduled_delivery() {
+        let saved = VideoConfig {
+            mail_enabled: true,
+            auto_daily: true,
+            own_footage_only: true,
+            auto_select_assets: false,
+            vision_agent_id: Some("saved-agent".into()),
+            ..Default::default()
+        };
+        for (name, seconds) in [("moments", 13), ("vista", 17)] {
+            let input: GenerateInput = serde_json::from_value(serde_json::json!({"trialStyle":name})).unwrap();
+            let mut cfg = saved.clone();
+            apply_trial(&mut cfg, input.trial_style.unwrap()).unwrap();
+            assert_eq!(cfg.duration_seconds, seconds);
+            assert_eq!(cfg.edit_mode, model::EditMode::Fine);
+            assert!(cfg.vision_agent_id.is_none());
+            assert!(cfg.own_footage_only && !cfg.auto_select_assets);
+            assert_eq!(cfg.publish_times, saved.publish_times);
+            assert!(!delivery::eligible(&VideoJob::new(None), &cfg));
+        }
+        assert_eq!(saved.edit_style, model::EditStyle::Balanced);
+        assert_eq!(saved.vision_agent_id.as_deref(), Some("saved-agent"));
+        assert!(apply_trial(&mut saved.clone(), model::EditStyle::Sunset).is_err());
+        let existing: GenerateInput = serde_json::from_str(r#"{"assetIds":[]}"#).unwrap();
+        assert!(existing.trial_style.is_none());
+    }
 
     #[test]
     fn offline_bgm_falls_back_to_embedded_track_without_network() {

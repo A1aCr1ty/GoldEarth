@@ -1,5 +1,6 @@
 """Read a Douyin creator export locally. Never submit or modify a work."""
 from pathlib import Path
+from datetime import datetime, timezone, timedelta
 from statistics import median
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
@@ -38,36 +39,73 @@ def sheet_rows(path):
                 yield {headers[k]: cells.get(k, "") for k in headers}
 
 
-def number(value):
+def number(value, *, signed=False):
     try:
-        n = float(value.replace(",", "").rstrip("%"))
-        if math.isfinite(n) and n >= 0:
+        value = value.strip().replace("％", "%")
+        n = float(value.replace(",", "").removesuffix("%"))
+        if math.isfinite(n) and (signed or n >= 0):
             return n / 100 if value.endswith("%") else n
     except (AttributeError, ValueError, TypeError):
         pass
     return None
 
 
-def summarize(path):
+def rate(value):
+    n = number(value)
+    return n if n is not None and n <= 1 else None
+
+
+def summary(works):
+    metrics, samples, totals = {}, {}, {}
+    for key in ("views", "jump", "five", "finish", "seconds", "cover"):
+        vals = [w[key] for w in works if w[key] is not None]
+        metrics[key] = median(vals) if vals else None
+        samples[key] = len(vals)
+    for key in ("shares", "saves", "comments", "profile", "followers"):
+        vals = [w[key] for w in works if w[key] is not None]
+        if vals or key in ("shares", "saves"):
+            totals[key] = sum(vals) if vals else None
+        samples[key] = len(vals)
+    return dict(count=len(works), metrics=metrics, samples=samples, totals=totals)
+
+
+def summarize(path, now=None):
+    # Creator Centre displays publication times in China Standard Time.
+    china = timezone(timedelta(hours=8))
+    now = now or datetime.now(china)
+    if now.tzinfo is not None:
+        now = now.astimezone(china).replace(tzinfo=None)
     works = []
     for row in sheet_rows(path):
         if "视频" not in row.get("体裁", ""):
             continue
-        name = row["作品名称"].split()
-        works.append(dict(title=name[0][:32] if name else "未命名", time=row["发布时间"][:16],
+        name = row["作品名称"].splitlines()
+        title = name[0].split("#", 1)[0].strip() if name else ""
+        stamp = row.get("发布时间", "").replace("/", "-")
+        try:
+            published = datetime.fromisoformat(stamp)
+            if published.tzinfo is not None:
+                published = published.astimezone(china).replace(tzinfo=None)
+            age = int((now - published).total_seconds() // 3600)
+            stamp = published.strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            age = None
+        works.append(dict(title=title[:60] or "未命名", time=stamp, ageHours=age,
                           status=row["审核状态"], views=number(row["播放量"]),
                           likes=number(row.get("点赞量")), seconds=number(row.get("平均播放时长")),
-                          jump=number(row["2s跳出率"]), five=number(row["5s完播率"]),
-                          finish=number(row["完播率"])))
+                          shares=number(row.get("分享量")), saves=number(row.get("收藏量")),
+                          cover=rate(row.get("封面点击率")), comments=number(row.get("评论量")),
+                          profile=number(row.get("主页访问量")),
+                          followers=number(row.get("粉丝增量"), signed=True),
+                          jump=rate(row.get("2s跳出率")), five=rate(row.get("5s完播率")),
+                          finish=rate(row.get("完播率"))))
     if not works:
         raise ValueError("未找到视频数据")
     works.sort(key=lambda w: w["time"], reverse=True)
     comparable = [w for w in works if w["status"] == "公开" and (w["views"] or 0) > 0]
-    metrics = {}
-    for key in ("views", "jump", "five", "finish", "seconds"):
-        vals = [w[key] for w in comparable if w[key] is not None]
-        metrics[key] = median(vals) if vals else None
-    return dict(total=len(works), count=len(comparable), metrics=metrics,
+    mature = [w for w in comparable if w["ageHours"] is not None and w["ageHours"] >= 24]
+    return dict(total=len(works), **summary(comparable), mature=summary(mature),
+                collectedAt=now.strftime("%Y-%m-%d %H:%M"),
                 zeros=sum(w["views"] == 0 and w["status"] == "公开" for w in works),
                 flagged=sum(w["status"] != "公开" for w in works), works=works[:50])
 

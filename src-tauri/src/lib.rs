@@ -61,6 +61,7 @@ pub fn run() {
             commands::video_studio::video_studio_preview_topic,
             commands::video_studio::video_studio_status,
             commands::video_studio::video_studio_douyin_report,
+            commands::video_studio::video_studio_song_choices,
             commands::video_studio::video_studio_configure,
             commands::video_studio::video_studio_thumbnail,
             commands::video_studio::video_studio_quark,

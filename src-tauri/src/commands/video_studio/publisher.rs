@@ -247,13 +247,7 @@ pub async fn upload_douyin(
     save_job(app, &job)?;
 
     let mut command = publisher_command(app, &config.douyin_cli_path, &args)?;
-    if let Some(plan) = &job.plan {
-        command.env("GOLDEARTH_EDIT_STYLE", match plan.edit_style {
-            super::model::EditStyle::Vista => "vista",
-            super::model::EditStyle::Moments => "moments",
-            _ => "other",
-        });
-    }
+    selection_context(&mut command, &job, bgm_keyword.is_empty());
     if !config.ffmpeg_path.trim().is_empty() {
         command.env("GOLDEARTH_FFMPEG", store::tool_path(&config.ffmpeg_path, "ffmpeg"));
     }
@@ -291,7 +285,8 @@ pub async fn upload_douyin(
                 .map(str::trim)
                 .filter(|line| !line.is_empty())
                 .next_back()
-                .map(|line| tail_chars(line, 120))
+                // Preserve the leading status and the music receipt together.
+                .map(|line| line.chars().take(512).collect::<String>())
                 .unwrap_or_default();
             let verified = confirmed(&summary);
             job.publish_status = if verified { "published" } else { "unknown" }.into();
@@ -378,6 +373,17 @@ fn publisher_command(
     Ok(command)
 }
 
+fn selection_context(cmd: &mut tokio::process::Command, job: &VideoJob, automatic: bool) {
+    let plan = job.plan.as_ref();
+    let hint = plan.filter(|_| automatic).and_then(|p| p.platform_bgm.as_deref()).unwrap_or("");
+    cmd.env("GOLDEARTH_BGM_SUGGESTION", hint);
+    cmd.env("GOLDEARTH_EDIT_STYLE", match plan.map(|p| p.edit_style) {
+        Some(super::model::EditStyle::Vista) => "vista",
+        Some(super::model::EditStyle::Moments) => "moments",
+        _ => "other",
+    });
+}
+
 // Only use the bundled, read-only chart command with an existing account.
 // Never start an installer, scan for credentials or open a login prompt here.
 pub(super) async fn music_chart(app: &AppHandle, cfg: &VideoConfig) -> Vec<String> {
@@ -385,18 +391,25 @@ pub(super) async fn music_chart(app: &AppHandle, cfg: &VideoConfig) -> Vec<Strin
         || DOUYIN_RUNNING.load(Ordering::SeqCst) || DOUYIN_LOGIN_RUNNING.load(Ordering::SeqCst) {
         return vec![];
     }
-    read_creator(app, cfg, "--music-chart", "CHART=", 18).await.unwrap_or_default()
+    read_creator(app, cfg, "--music-chart", "CHART=", 18, None).await.unwrap_or_default()
+}
+
+pub(super) async fn song_choices(app: &AppHandle, job: &VideoJob) -> Result<serde_json::Value, String> {
+    if DOUYIN_RUNNING.load(Ordering::SeqCst) || DOUYIN_LOGIN_RUNNING.load(Ordering::SeqCst) {
+        return Err("请等上传或登录结束后再查询曲名".into());
+    }
+    read_creator(app, &store::config(app), "--music-chart", "OPTIONS=", 45, Some(job)).await
 }
 
 pub(super) async fn report(app: &AppHandle) -> Result<serde_json::Value, String> {
     if DOUYIN_RUNNING.load(Ordering::SeqCst) || DOUYIN_LOGIN_RUNNING.load(Ordering::SeqCst) {
         return Err("请等上传或登录结束后再复盘".into());
     }
-    read_creator(app, &store::config(app), "--work-report", "REPORT=", 75).await
+    read_creator(app, &store::config(app), "--work-report", "REPORT=", 75, None).await
 }
 
 async fn read_creator<T: serde::de::DeserializeOwned>(
-    app: &AppHandle, cfg: &VideoConfig, flag: &str, prefix: &str, seconds: u64,
+    app: &AppHandle, cfg: &VideoConfig, flag: &str, prefix: &str, seconds: u64, job: Option<&VideoJob>,
 ) -> Result<T, String> {
     let dir = store::data_dir(app)?;
     let account = flag_value(&cfg.douyin_cli_args, "--account", DOUYIN_ACCOUNT);
@@ -412,11 +425,21 @@ async fn read_creator<T: serde::de::DeserializeOwned>(
     if legacy {
         args.push("--legacy-account".into());
     }
+    if let Some(j) = job {
+        args.extend([format!("--title={}", j.title), format!("--desc={}", j.description),
+            format!("--tags={}", j.tags.join(","))]);
+    }
     let python = default_python_path(app);
     let mut cmd = publisher_command(app, &python.to_string_lossy(), &args)?;
+    if let Some(j) = job {
+        selection_context(&mut cmd, j, true);
+    }
     let out = tokio::time::timeout(Duration::from_secs(seconds), cmd.output()).await
         .map_err(|_| "读取抖音数据超时")?.map_err(|_| "无法启动内置发布环境，请在创作设置检查安装")?;
     if !out.status.success() {
+        if job.is_some() {
+            return Err("暂时无法读取曲名，请检查抖音登录和网络。未上传视频".into());
+        }
         return Err("无法读取创作者中心，请检查登录、内置环境和作品管理的导出权限".into());
     }
     String::from_utf8_lossy(&out.stdout).lines().find_map(|line|

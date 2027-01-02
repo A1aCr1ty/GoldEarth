@@ -335,7 +335,8 @@ mod tests {
         if let Ok(path) = std::env::var("GOLDEARTH_DEMO_INPUTS") {
             assets = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
             assert!(assets.iter().any(|a| a.kind == AssetKind::Video));
-            cfg.duration_seconds = 12;
+            cfg.duration_seconds = std::env::var("GOLDEARTH_DEMO_SECONDS")
+                .map(|s| s.parse().unwrap()).unwrap_or(12);
             cfg.topic = "水的不同形态".into();
         }
         cfg.edit_mode = match std::env::var("GOLDEARTH_EDIT").as_deref() {
@@ -358,19 +359,29 @@ mod tests {
         let chart = std::env::var("GOLDEARTH_DEMO_CHART")
             .map(|file| serde_json::from_slice::<Vec<String>>(&fs::read(file).unwrap()).unwrap())
             .unwrap_or_default();
+        if let Ok(path) = std::env::var("GOLDEARTH_DEMO_CATALOG") {
+            cfg.catalog = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        }
+        let mut history = Vec::new();
         if let Ok(path) = std::env::var("GOLDEARTH_DEMO_LIBRARY") {
             let root = PathBuf::from(path);
-            let history: Vec<VideoJob> = serde_json::from_slice(&fs::read(root.join("jobs.json")).unwrap()).unwrap();
-            let mut visuals: Vec<_> = assets.iter().filter(|a| a.kind != AssetKind::Audio).cloned().collect();
+            history = serde_json::from_slice(&fs::read(root.join("jobs.json")).unwrap()).unwrap();
+            let mut visuals: Vec<_> = assets.iter().filter(|a| a.kind != AssetKind::Audio
+                && !cfg.catalog.get(&a.id).is_some_and(|e| e.removed)).cloned().collect();
             super::super::library::rank(&mut visuals, &history, &cfg, true);
             visuals.extend(assets.into_iter().filter(|a| a.kind == AssetKind::Audio));
             assets = visuals;
-            assets.extend(super::super::music::saved_tracks(&root.join("jobs"), &history, &cfg, &chart, None).await);
+            if !chart.is_empty() {
+                assets.extend(super::super::music::saved_tracks(&root.join("jobs"), &history, &cfg, &chart, None).await);
+            }
         }
         let mut plan =
-            super::super::planner::create_plan(&cfg, &assets, &cfg.topic, &Default::default(), &chart)
+            super::super::planner::create_plan(&cfg, &assets, &cfg.topic, &history, &chart)
                 .await
                 .unwrap();
+        let previous: Vec<_> = history.iter().filter(|j| j.status == "ready").map(|j| j.title.clone()).collect();
+        super::super::planner::refine_copy(&mut plan, &cfg, &assets, &previous);
+        super::super::inspiration::content_tags(&mut plan.tags, &cfg.topic);
         let agent = crate::db::models::Agent {
             id: "demo".into(),
             name: "Kimi".into(),
@@ -535,7 +546,7 @@ mod tests {
         inputs.push(audio.clone());
         let mut cfg = config.clone();
         cfg.bgm_asset_id = Some(audio.id.clone());
-        let auto = super::super::planner::create_plan(&cfg, &inputs, "测试", &Default::default(), &[])
+        let auto = super::super::planner::create_plan(&cfg, &inputs, "测试", &[], &[])
             .await
             .unwrap();
         assert!(!auto.clips.is_empty());
@@ -621,7 +632,7 @@ async fn validate_output(config: &VideoConfig, path: &Path, expected: f64) -> Re
                 "-v",
                 "error",
                 "-show_entries",
-                "stream=codec_type,width,height,duration",
+                "stream=codec_type,width,height,duration,nb_frames",
                 "-of",
                 "json",
             ])
@@ -650,6 +661,16 @@ async fn validate_output(config: &VideoConfig, path: &Path, expected: f64) -> Re
             "成片尺寸或时长异常，计划 {expected:.2} 秒，实际 {duration:.2} 秒"
         ));
     }
+    let audio_seconds = streams.iter().find(|s| s["codec_type"] == "audio")
+        .and_then(|s| s["duration"].as_str()?.parse::<f64>().ok());
+    if audio_seconds.is_some_and(|seconds| (seconds - duration).abs() > 0.15) {
+        return Err("成片画面和音乐时长不一致，请检查配乐入点和文件完整性".into());
+    }
+    if config.edit_style.montage() && video["nb_frames"].as_str()
+        .and_then(|s| s.parse::<u64>().ok()).is_some_and(|n| n != (expected * 30.).round() as u64)
+    {
+        return Err("导出帧数与分镜不一致，请检查片尾或过短的原片".into());
+    }
     let detection =
         tokio::process::Command::new(super::store::tool_path(&config.ffmpeg_path, "ffmpeg"))
             .args(["-hide_banner", "-i"])
@@ -666,6 +687,43 @@ async fn validate_output(config: &VideoConfig, path: &Path, expected: f64) -> Re
         ));
     }
     Ok(())
+}
+
+// Use one gain for the whole excerpt. Leave room for AAC peaks and avoid
+// amplifying silence. A build without ebur128 keeps the existing levels.
+fn montage_gain(log: &str) -> Option<f64> {
+    let value = |key: &str| {
+        log.lines().rev().find_map(|line| {
+            line.trim().strip_prefix(key)?.split_whitespace().next()?.parse::<f64>().ok()
+        }).filter(|v| v.is_finite())
+    };
+    let integrated = value("I:")?;
+    let peak = value("Peak:")?;
+    if integrated < -50. || peak < -45. { return None; }
+    Some((-16. - integrated).min(-2. - peak).min(6.))
+}
+
+async fn measured_gain(cfg: &VideoConfig, music: &str, start: f64, seconds: f64) -> Option<f64> {
+    let mut cmd = tokio::process::Command::new(tool_path(&cfg.ffmpeg_path, "ffmpeg"));
+    cmd.kill_on_drop(true)
+        .args(["-nostdin", "-hide_banner", "-nostats", "-stream_loop", "-1", "-ss"])
+        .arg(format!("{start:.3}")).arg("-i").arg(music)
+        .args(["-t", &seconds.to_string(), "-map", "0:a:0", "-vn", "-af",
+            "ebur128=peak=true:framelog=verbose", "-f", "null", "-"]);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(10), cmd.output()).await.ok()?.ok()?;
+    if !result.status.success() { return None; }
+    montage_gain(&String::from_utf8_lossy(&result.stderr))
+}
+
+#[test]
+fn one_gain_respects_peak_headroom_and_silent_segments() {
+    assert_eq!(montage_gain("  I: -20 LUFS\n  Peak: -6.8 dBFS"), Some(4.));
+    assert_eq!(montage_gain("I: -20 LUFS\nPeak: -3 dBFS"), Some(1.));
+    assert_eq!(montage_gain("I: -12 LUFS\nPeak: -0.2 dBFS"), Some(-4.));
+    assert_eq!(montage_gain("I: -40 LUFS\nPeak: -31 dBFS"), Some(6.));
+    assert_eq!(montage_gain("I: -6 LUFS\nPeak: 1.1 dBFS"), Some(-10.));
+    assert_eq!(montage_gain("I: -70 LUFS\nPeak: -inf dBFS"), None);
+    assert_eq!(montage_gain("unknown filter"), None);
 }
 
 // Measure the rendered crop, keeping the correction constant across the shot.
@@ -767,7 +825,11 @@ pub async fn assemble(
         group_frames += count;
     }
     let total = frames as f64 / 30.;
-    graph+=&format!("{}concat=n={}:v=1:a=0,format=yuv420p[v];[{}:a:0]atrim=duration={total},asetpts=PTS-STARTPTS[bg];",groups.join(""),groups.len(),clips.len());
+    let gain = if !cfg.natural_audio {
+        measured_gain(cfg, music, music_start, total).await
+    } else { None };
+    let level = gain.map(|db| format!("volume={db:.2}dB,")).unwrap_or_default();
+    graph+=&format!("{}concat=n={}:v=1:a=0,format=yuv420p[v];[{}:a:0]atrim=duration={total},{level}asetpts=PTS-STARTPTS[bg];",groups.join(""),groups.len(),clips.len());
     args.extend(["-stream_loop", "-1", "-ss", &format!("{music_start:.3}"), "-i", music].map(String::from));
     let mut tracks = String::from("[bg]");
     let mut count = 0;
@@ -807,7 +869,8 @@ pub async fn assemble(
     );
     write_json(
         &dir.join("mix.json"),
-        &json!({"editMode":cfg.edit_mode,"editStyle":cfg.edit_style,"bgmStartSeconds":music_start,"colorMatch":cfg.color_match,"luminance":levels,"sourceAudioTracks":count,"seconds":total}),
+        &json!({"editMode":cfg.edit_mode,"editStyle":cfg.edit_style,"bgmStartSeconds":music_start,
+            "bgmGainDb":gain,"colorMatch":cfg.color_match,"luminance":levels,"sourceAudioTracks":count,"seconds":total}),
     )?;
     let path = dir.join("final.mp4");
     args.extend(

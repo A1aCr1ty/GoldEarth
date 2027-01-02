@@ -8,6 +8,23 @@ pub struct Selection {
     pub platform: Option<String>,
 }
 
+fn recent_receipts(jobs: &[VideoJob]) -> Vec<&str> {
+    let mut known: Vec<_> = jobs.iter().filter_map(|j| {
+        let text = j.publish_message.as_deref()?;
+        if j.status != "ready" || j.publish_status != "published"
+            || ["小红书", "已按本地状态记录", "平台状态：审核中", "平台状态：已提交"]
+                .iter().any(|s| text.contains(s)) {
+            return None;
+        }
+        let date = chrono::DateTime::parse_from_rfc3339(j.published_at.as_deref()?).ok()?;
+        let (_, tail) = text.split_once("BGM：《")?;
+        let (name, _) = tail.split_once('》')?;
+        Some((date, name))
+    }).collect();
+    known.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+    known.into_iter().take(5).map(|(_, name)| name).collect()
+}
+
 // Older GoldEarth exports have a separate local track record. Only use the
 // exact current output of that job, never a path supplied by the record alone.
 pub(super) async fn saved_tracks(
@@ -24,6 +41,7 @@ pub(super) async fn saved_tracks(
     let Ok(root) = jobs_root.canonicalize() else {
         return result;
     };
+    let recent = recent_receipts(jobs);
     for job in jobs.iter().filter(|j| j.status == "ready") {
         if uuid::Uuid::parse_str(&job.id).is_err() {
             continue;
@@ -45,7 +63,8 @@ pub(super) async fn saved_tracks(
         let Some(name) = info["bgm_title"].as_str().or(info["bgm_name"].as_str()) else {
             continue;
         };
-        if previous.is_none() && !chart.iter().any(|s| s == name) {
+        if previous.is_none() && (!chart.iter().any(|s| s == name)
+            || recent.iter().any(|old| normalized(old) == normalized(name))) {
             continue;
         }
         let Ok(path) = std::path::Path::new(file).canonicalize() else {
@@ -122,13 +141,12 @@ fn theme_score(style: EditStyle, topic: &str, name: &str) -> i32 {
     }
     // Reject seasonal or spoken clips unless the subject calls for them.
     for word in ["圣诞", "新年", "语录", "铃声", "儿歌", "童谣"] {
-        if word == "圣诞" && style == EditStyle::Vista && topic.contains("雪") {
-            score += 3;
-            continue;
-        }
         if name.contains(word) && !topic.contains(word) {
             score -= 8;
         }
+    }
+    if seasonal_mismatch(name, topic) {
+        score -= 50;
     }
     if style == EditStyle::Vista
         && name
@@ -147,6 +165,14 @@ fn theme_score(style: EditStyle, topic: &str, name: &str) -> i32 {
     score
 }
 
+fn seasonal_mismatch(name: &str, topic: &str) -> bool {
+    let festive = |text: &str| {
+        let text = text.to_lowercase();
+        ["圣诞", "平安夜", "christmas", "xmas", "jingle bells"].iter().any(|s| text.contains(s))
+    };
+    festive(name) && !festive(topic)
+}
+
 fn matches_title(file: &str, title: &str) -> bool {
     let stem = std::path::Path::new(file)
         .file_stem()
@@ -159,12 +185,13 @@ fn matches_title(file: &str, title: &str) -> bool {
 
 // Find a continuous passage whose transients fit the intended cut spacing.
 // Ignore long quiet introductions. Penalize constant loudness and dead air.
-fn passage(energy: &[f64], length: usize, style: EditStyle) -> (usize, f64) {
+fn passage(energy: &[f64], length: usize, style: EditStyle, previous: &[(f64, f64)]) -> (usize, f64) {
     let peak = energy.iter().copied().fold(0.0, f64::max);
     if peak <= 0. || energy.len() < length || length < 20 {
         return (0, 0.);
     }
     let mut best = (0, f64::NEG_INFINITY);
+    let mut best_tier = 0;
     let step = if style == EditStyle::Moments { 16 } else { 28 };
     for (start, w) in energy.windows(length).enumerate() {
         let avg = w.iter().sum::<f64>() / length as f64;
@@ -185,8 +212,22 @@ fn passage(energy: &[f64], length: usize, style: EditStyle) -> (usize, f64) {
             .chunks(10)
             .filter(|chunk| chunk.iter().all(|v| *v < peak * 0.05))
             .count();
-        let score = total / n.max(1) as f64 + 0.4 * avg / peak - silent as f64 * 0.25;
-        if score > best.1 {
+        // A different start can still reuse most of the last soundtrack.
+        // Prefer disjoint audible excerpts, then distinct openings, then
+        // minimize overlap. Past films can have different running times.
+        let a = start as f64 / 20.;
+        let b = (start + length) as f64 / 20.;
+        let shared = |&(from, to): &(f64, f64)| (b.min(to) - a.max(from)).max(0.);
+        let has_intro = w[..10].iter().any(|e| *e > 0.05 * peak);
+        let tier = if !has_intro { 0 }
+            else if previous.first().is_none_or(|last| shared(last) <= 0.001) { 3 }
+            else if (previous[0].0 - a).abs() >= 5. { 2 }
+            else { 1 };
+        let overlap: f64 = previous.iter().enumerate()
+            .map(|(i, range)| shared(range) / (b - a) / (i + 1) as f64).sum();
+        let score = total / n.max(1) as f64 + 0.4 * avg / peak - silent as f64 * 0.25 - 2. * overlap;
+        if tier > best_tier || (tier == best_tier && score > best.1) {
+            best_tier = tier;
             best = (start, score);
         }
     }
@@ -201,12 +242,17 @@ pub async fn choose(
     cfg: &VideoConfig,
     assets: &[VideoAsset],
     chart: &[String],
+    history: &[VideoJob],
 ) -> Option<Selection> {
-    let auto = cfg.auto_bgm && cfg.edit_style.montage();
+    let auto = cfg.auto_bgm && cfg.edit_style != EditStyle::Sunset;
+    let recent = recent_receipts(history);
+    let previous: Vec<_> = history.iter().filter(|j| j.status == "ready")
+        .filter_map(|j| j.plan.as_ref()).filter(|p| p.bgm_asset_id.is_some()).take(5).collect();
     let mut ranked: Vec<&str> = chart
         .iter()
         .map(String::as_str)
-        .filter(|s| !s.trim().is_empty())
+        .filter(|s| !s.trim().is_empty() && !seasonal_mismatch(s, &cfg.topic)
+            && !recent.iter().any(|old| normalized(old) == normalized(s)))
         .collect();
     ranked.sort_by_cached_key(|name| {
         std::cmp::Reverse(theme_score(cfg.edit_style, &cfg.topic, name))
@@ -232,20 +278,32 @@ pub async fn choose(
             let score = theme_score(cfg.edit_style, &cfg.topic, &a.name)
                 + hit.map_or(0, |i| 100 - i.min(40) as i32)
                 + if a.id == "builtin-valley-v1" { -6 } else { 0 };
-            (score, hit, a)
+            let used = previous.iter().any(|p| p.bgm_asset_id.as_ref() == Some(&a.id))
+                || recent.iter().any(|name| matches_title(&a.name, name));
+            let repeated = auto && used && (hint.is_empty() || original || hit.is_none());
+            (repeated, score, hit, a)
         })
         .collect();
-    pool.sort_by_key(|(score, _, _)| std::cmp::Reverse(*score));
+    pool.sort_by_key(|(used, score, _, _)| (*used, std::cmp::Reverse(*score)));
     let target = cfg.duration_seconds as usize * 20;
     let mut best = None;
     let mut high = f64::NEG_INFINITY;
-    for (fit, hit, asset) in pool.into_iter().take(6) {
+    let mut fresh = false;
+    for (repeated, fit, hit, asset) in pool.into_iter().take(6) {
+        if repeated && fresh { break; }
         let seconds = cfg.duration_seconds as f64 + if auto { 90. } else { 0. };
         let Ok(mut energy) = music_energy(cfg, &asset.path, seconds).await else {
             continue;
         };
+        let intervals: Vec<_> = previous.iter().filter(|p| p.bgm_asset_id.as_ref() == Some(&asset.id))
+            .map(|p| {
+                let secs = p.clips.iter().map(|c| ((c.end_seconds - c.start_seconds) * 30.).round()).sum::<f64>() / 30.;
+                (p.bgm_start_seconds, p.bgm_start_seconds + secs)
+            }).collect();
         let (start, rhythm) = if auto {
-            passage(&energy, target, cfg.edit_style)
+            if energy.len() < target.saturating_sub(1)
+                || !energy.iter().any(|value| *value > 0.) { continue; }
+            passage(&energy, target, cfg.edit_style, &intervals)
         } else {
             (0, 0.)
         };
@@ -260,6 +318,7 @@ pub async fn choose(
             continue;
         }
         high = score;
+        fresh = !repeated;
         energy = energy.into_iter().skip(start).take(target).collect();
         let offset = start as f64 / 20.;
         let platform = if auto && !original {
@@ -284,7 +343,15 @@ pub async fn choose(
             "{source} · {} · 从 {offset:.2} 秒起连续播放，片尾淡出",
             asset.name
         );
-        if auto && !original && hit.is_none() {
+        if let Some(&(last, end)) = intervals.first().filter(|_| auto && repeated) {
+            let overlap = (end.min(offset + cfg.duration_seconds as f64) - last.max(offset)).max(0.);
+            if overlap < 0.01 {
+                reason.push_str("。与上次同曲片段不重叠");
+            } else {
+                reason.push_str(&format!("。与上次同曲片段重叠约 {overlap:.1} 秒，可补充其他授权曲目"));
+            }
+        }
+        if auto && !original && hit.is_none() && cfg.edit_style.montage() {
             if let Some(name) = &platform {
                 reason.push_str(&format!(
                     "。抖音候选《{name}》未在本地匹配，预览使用上述配乐"
@@ -389,10 +456,52 @@ mod tests {
         for i in (424..800).step_by(16) {
             e[i] = 150.;
         }
-        let (start, _) = passage(&e, 260, EditStyle::Moments);
+        let (start, _) = passage(&e, 260, EditStyle::Moments, &[]);
         assert!((390..=540).contains(&start));
         assert!(matches_title("日常 - Blue Sky.mp3", "blue sky"));
         assert!(!matches_title("天空之外.mp3", "天空"));
-        assert_eq!(passage(&[0.; 300], 260, EditStyle::Moments).0, 0);
+        assert_eq!(passage(&[0.; 300], 260, EditStyle::Moments, &[]).0, 0);
+    }
+
+    #[test]
+    fn local_rotation_separates_starts_without_crossing_end_of_file() {
+        let e = vec![50.; 1220];
+        let mut starts = vec![];
+        for _ in 0..4 {
+            let (start, _) = passage(&e, 260, EditStyle::Moments, &starts);
+            assert!(start + 260 <= e.len());
+            let at = start as f64 / 20.;
+            assert!(starts.iter().all(|&(old, _)| (at - old).abs() >= 13.));
+            starts.insert(0, (at, at + 13.));
+        }
+        let previous = [(32.95, 60.95), (0., 28.), (0., 28.), (10.15, 23.15)];
+        let (start, _) = passage(&e, 560, EditStyle::Balanced, &previous);
+        assert!(start + 560 <= 659);
+        let (next, _) = passage(&e, 340, EditStyle::Vista, &[(0., 28.)]);
+        assert!(next >= 560);
+        assert!(seasonal_mismatch("A Christmas Tune", "雪山"));
+        assert!(!seasonal_mismatch("A Christmas Tune", "圣诞节"));
+    }
+
+    #[test]
+    fn recent_receipts_only_count_confirmed_douyin_names_in_order() {
+        let make = |id: &str, msg: &str, day: u32, pub_status: &str| {
+            let mut j = VideoJob::new(None);
+            j.id = id.into();
+            j.status = "ready".into();
+            j.publish_status = pub_status.into();
+            j.publish_message = Some(msg.into());
+            j.published_at = Some(format!("2027-01-{day:02}T12:00:00+08:00"));
+            j
+        };
+        let jobs = vec![
+            make("a", "抖音回执 · 平台状态：已发布｜BGM：《旧歌》", 1, "published"),
+            make("b", "抖音回执 · 平台状态：已发布｜BGM：《最新歌》- 甲（按画面选曲）", 3, "published"),
+            make("c", "平台状态：审核中｜BGM：《审核歌》", 4, "published"),
+            make("d", "已按本地状态记录为已发布｜BGM：《手动歌》", 5, "published"),
+            make("e", "抖音回执 · 平台状态：已发布｜BGM：《失败歌》", 6, "publish_failed"),
+            make("f", "小红书｜平台状态：已发布｜BGM：《小红书歌》", 7, "published"),
+        ];
+        assert_eq!(recent_receipts(&jobs), vec!["最新歌", "旧歌"]);
     }
 }

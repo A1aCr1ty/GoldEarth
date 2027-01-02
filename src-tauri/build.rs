@@ -66,6 +66,7 @@ fn main() {
             "video_studio_preview_topic",
             "video_studio_status",
             "video_studio_douyin_report",
+            "video_studio_song_choices",
             "video_studio_configure",
             "video_studio_thumbnail",
             "video_studio_quark",

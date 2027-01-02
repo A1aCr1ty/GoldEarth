@@ -10,7 +10,7 @@ from typing import Any
 
 from playwright.sync_api import sync_playwright
 
-from bgm import attach_platform_music_tag, fetch_hot_songs, prepare_bgm
+from bgm import _automatic_pool, attach_platform_music_tag, fetch_hot_songs, prepare_bgm
 
 from common import (
     UPLOAD_STATE_JS,
@@ -172,6 +172,22 @@ def is_published(page: Any, context: Any, start_url: str, responses: list[Any], 
     return False
 
 
+def print_chart(args, songs) -> int:
+    if args.title:
+        # Rank locally using exactly the text and history used at upload.
+        # Never return playback links, browser state or full chart objects.
+        try:
+            pool = _automatic_pool(songs, args.title, args.desc, ",".join(normalize_tags(args.tags)))
+        except ValueError as exc:
+            print("OPTIONS=" + json.dumps({"choices": [], "notice": str(exc)}), flush=True)
+            return 0
+        choices = [{"name": s["music_name"], "author": s["music_author"]} for s in pool[:3]]
+        print("OPTIONS=" + json.dumps({"choices": choices}), flush=True)
+    else:
+        print("CHART=" + json.dumps([s["music_name"] for s in songs[:40]]), flush=True)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="GoldEarth 抖音内置上传 CLI")
     parser.add_argument("--account", default="main")
@@ -211,8 +227,7 @@ def main() -> int:
             api = p.request.new_context(storage_state=str(state))
             try:
                 songs = fetch_hot_songs(api)
-                print("CHART=" + json.dumps([s["music_name"] for s in songs[:40]]), flush=True)
-                return 0
+                return print_chart(args, songs)
             finally:
                 api.dispose()
     profile = profile_dir("douyin", args.account)
@@ -224,8 +239,7 @@ def main() -> int:
                 return export_report(context)
             if args.music_chart:
                 songs = fetch_hot_songs(context.request)
-                print("CHART=" + json.dumps([s["music_name"] for s in songs[:40]]), flush=True)
-                return 0
+                return print_chart(args, songs)
             page = context.pages[0] if context.pages else context.new_page()
             if args.check:
                 ok = is_logged_in(page, 25.0)
@@ -252,22 +266,38 @@ def main() -> int:
                 log(TAG, f"成片文件不存在：{args.file}")
                 return 2
 
-            goto_ready(page, UPLOAD_URL)
+            nav_error: Exception | None = None
+            for nav_attempt in range(3):
+                try:
+                    goto_ready(page, UPLOAD_URL)
+                    nav_error = None
+                    break
+                except Exception as exc:
+                    nav_error = exc
+                    log(TAG, f"打开抖音上传页第 {nav_attempt + 1} 次未成功（网络可能在切换）：{' '.join(str(exc).split())[:120]}")
+                    time.sleep(3.0)
+            if nav_error is not None:
+                log(TAG, "打开抖音上传页失败，未上传任何文件")
+                return 2
             if not is_logged_in(page, 30.0):
                 log(TAG, f"抖音账号（{args.account}）未登录或登录已过期，请在「创作设置 → 抖音」点击「扫码登录抖音」")
                 return 2
 
             tags_preview = ",".join(normalize_tags(args.tags))
-            upload_source, bgm_song, bgm_note = prepare_bgm(
-                context,
-                page,
-                str(Path(args.file).resolve()),
-                args.bgm,
-                args.title,
-                args.desc,
-                tags_preview,
-                Path(scratch),
-            )
+            try:
+                upload_source, bgm_song, bgm_note = prepare_bgm(
+                    context,
+                    page,
+                    str(Path(args.file).resolve()),
+                    args.bgm,
+                    args.title,
+                    args.desc,
+                    tags_preview,
+                    Path(scratch),
+                )
+            except Exception as exc:
+                log(TAG, f"已中止上传：{' '.join(str(exc).split())[:240]}")
+                return 2
 
             file_input = file_input_locator(page, "video")
             if file_input is None:
@@ -307,9 +337,13 @@ def main() -> int:
                 )
             added_tags, _chips = insert_topic_tags(page, tags, "douyin", TAG)
             log(TAG, f"标题与文案已填写并校验（标签 {added_tags} 个），准备单次提交")
-            if bgm_song is not None and not attach_platform_music_tag(page, bgm_song):
-                log(TAG, "未确认平台音乐，已停止提交。可复核曲名或选择保留原声后重试")
-                return 2
+            if bgm_song is not None:
+                if attach_platform_music_tag(page, bgm_song):
+                    bgm_note += "｜平台选曲已确认"
+                    log(TAG, "平台底部音乐标签也已同步")
+                else:
+                    bgm_note += "｜平台选曲未确认"
+                    log(TAG, "平台选曲未确认，上传文件已包含合成音轨")
 
             start_url = page.url
             responses: list[Any] = []
@@ -338,7 +372,7 @@ def main() -> int:
                         log(TAG, "浏览器页面已被关闭，发布未确认完成")
                         return 5
                     if is_published(page, context, start_url, responses, checked):
-                        summary = f"已提交，请核对作品状态｜BGM：{bgm_note}" if bgm_note else "已提交，请核对作品状态"
+                        summary = f"平台状态：已发布｜BGM：{bgm_note}" if bgm_note else "平台状态：已发布"
                         log(TAG, summary)
                         print(summary, flush=True)
                         return 0

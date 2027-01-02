@@ -2,7 +2,8 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export type AssetKind = "video" | "image" | "audio";
 
-export interface CatalogEntry {alias:string;group:string;removed:boolean;filmed?:string}
+export interface VisualCue { modified: string; at: number; label: string; action: boolean; focusX?: number }
+export interface CatalogEntry {alias:string;group:string;removed:boolean;filmed?:string;cue?:VisualCue}
 export interface CloudResult {items:{folder:string;name:string;kind:"image"|"video";size:number}[];remaining:number;scanned:number}
 export interface VideoConfig {
   autoBgm?: boolean;
@@ -53,6 +54,7 @@ export interface VideoAsset {
 
 export interface VideoClip {
   stillAt?: number | null;
+  focusX?: number | null;
   assetId: string;
   startSeconds: number;
   endSeconds: number;
@@ -60,6 +62,7 @@ export interface VideoClip {
 }
 
 export interface VideoPlan {
+  editStyle?: EditStyle;
   platformBgm?: string | null;
   bgmStartSeconds?: number;
   visualReview?: string | null;
@@ -143,19 +146,113 @@ export interface PublisherResult {
 
 export const previewVideoTopic = () => invoke<[string, string]>("video_studio_preview_topic");
 interface Metrics {
+  cover?: number | null;
   views: number | null;
   jump: number | null;
   five: number | null;
   finish: number | null;
   seconds: number | null;
 }
-export interface DouyinReport {
-  total: number;
+interface Interactions {
+  comments?: number | null;
+  profile?: number | null;
+  followers?: number | null;
+  shares: number | null;
+  saves: number | null;
+}
+export interface DouyinSummary {
   count: number;
+  metrics: Metrics;
+  samples?: Partial<Record<keyof (Metrics & Interactions), number>>;
+  totals?: Interactions;
+}
+export interface DouyinWork extends Metrics, Partial<Interactions> {
+  title: string;
+  time: string;
+  status: string;
+  likes: number | null;
+  ageHours?: number | null;
+}
+export interface DouyinReport extends DouyinSummary {
+  total: number;
   zeros: number;
   flagged: number;
-  metrics: Metrics;
-  works: (Metrics & {title: string; time: string; status: string; likes: number | null})[];
+  mature?: DouyinSummary;
+  collectedAt?: string;
+  works: DouyinWork[];
+}
+
+export function comparableWork(work: DouyinWork, matureOnly = false) {
+  return work.status === "公开" && (work.views ?? 0) > 0 && (!matureOnly || (work.ageHours ?? -1) >= 24);
+}
+
+export type DouyinReading = { collectedAt: string; works: DouyinWork[] };
+
+// Older installations stored a single manual reading. Keep it available
+// when several posts reach 24 hours on consecutive days.
+export function douyinReadings(saved: unknown): DouyinReading[] {
+  const readings = new Map<string, DouyinReading>();
+  for (const item of Array.isArray(saved) ? saved : [saved]) {
+    if (typeof item?.collectedAt !== "string" || !/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(item.collectedAt)
+      || !Array.isArray(item.works) || !item.works.length
+      || !item.works.every((w: DouyinWork) => w && typeof w.title === "string" && typeof w.time === "string" && comparableWork(w))) continue;
+    readings.set(item.collectedAt, item);
+  }
+  return [...readings.values()].sort((a, b) => b.collectedAt.localeCompare(a.collectedAt));
+}
+
+// Compare exported cumulative readings for the same post. Do not subtract
+// medians of two changing groups or infer an interval rate from them.
+export function compareReadings(report: Pick<DouyinReport, "works" | "collectedAt">, previous: DouyinReading) {
+  if (!report.collectedAt || previous.collectedAt >= report.collectedAt) return [];
+  const difference = (now?: number | null, then?: number | null) =>
+    now == null || then == null || !Number.isFinite(now) || !Number.isFinite(then) ? null : now - then;
+  return report.works.flatMap(w => {
+    if (!comparableWork(w) || !w.time || !w.title || w.title === "未命名") return [];
+    const same = (other: DouyinWork) => other.time === w.time && other.title === w.title;
+    const matches = previous.works.filter(same);
+    if (matches.length !== 1 || report.works.filter(same).length !== 1 || !comparableWork(matches[0])) return [];
+    const before = matches[0];
+    return [{
+      title: w.title, time: w.time, from: before.ageHours, to: w.ageHours,
+      views: difference(w.views, before.views), jump: difference(w.jump, before.jump),
+      five: difference(w.five, before.five), finish: difference(w.finish, before.finish),
+      seconds: difference(w.seconds, before.seconds),
+      cover: difference(w.cover, before.cover), comments: difference(w.comments, before.comments),
+      profile: difference(w.profile, before.profile), followers: difference(w.followers, before.followers),
+      shares: difference(w.shares, before.shares), saves: difference(w.saves, before.saves),
+    }];
+  });
+}
+
+export function reviewAdvice(w: DouyinWork, base: DouyinSummary, matureOnly: boolean) {
+  if (w.status !== "公开") return "核对作品通知与权限";
+  if (w.views == null) return "缺少播放数据";
+  if (!w.views) return w.likes || w.seconds || w.shares || w.saves ? "有互动或时长，复查统计" : "核对可见性与审核";
+  if (matureOnly && w.ageHours == null) return "发布时间待核实";
+  if (matureOnly && !comparableWork(w, true)) return "满 24 小时再比较";
+  const m = base.metrics;
+  const enough = (key: keyof Metrics) => (base.samples?.[key] ?? base.count) >= 3;
+  if (enough("jump") && w.jump != null && m.jump != null && w.jump > m.jump) return "首镜动作能否更早出现";
+  if (enough("five") && w.five != null && m.five != null && w.five < m.five) return "第 2 至 5 秒是否回应标题";
+  if (enough("finish") && w.finish != null && m.finish != null && w.finish < m.finish) return "中后段有无重复景别";
+  if (!enough("five") || w.five == null || w.jump == null || w.finish == null) return "留存样本不足";
+  return "保留结构，用新素材复测";
+}
+
+// A publication can be marked by hand. Only associate a unique title and
+// time match with a local edit, and never infer release from an export alone.
+export function localWork(w: DouyinWork, jobs: VideoJob[]) {
+  if (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(w.time)) return;
+  const time = Date.parse(w.time.replace(" ", "T") + ":00+08:00");
+  const matches = jobs.filter(j => {
+    if (j.status !== "ready" || j.publishStatus !== "published" || needsVerification(j)
+      || j.publishMessage?.includes("小红书") || !j.publishedAt || !j.title.trim()) return false;
+    const title = j.title.trim();
+    return (w.title === title || w.title.startsWith(title + " "))
+      && Math.abs(Date.parse(j.publishedAt) - time) <= 60 * 60 * 1000;
+  });
+  return matches.length === 1 ? matches[0] : undefined;
 }
 export const douyinReport = () => invoke<DouyinReport>("video_studio_douyin_report");
 
@@ -164,7 +261,8 @@ export const videoStudioConfigure = (config: VideoConfig) => invoke<VideoSnapsho
 export const videoStudioScan = () => invoke<VideoSnapshot>("video_studio_scan");
 export const videoStudioH3 = (prompt: string, portrait: boolean, seconds: number, sourceId?: string) =>
   invoke<VideoAsset>("video_studio_h3", { prompt, portrait, seconds, sourceId });
-export const videoStudioGenerate = (input: { topic?: string; assetIds: string[]; parts?: number; place?: string }) => invoke<VideoJob>("video_studio_generate", { input });
+export type TrialStyle = "moments" | "vista";
+export const videoStudioGenerate = (input: { topic?: string; assetIds: string[]; parts?: number; place?: string; trialStyle?: TrialStyle }) => invoke<VideoJob>("video_studio_generate", { input });
 export const videoStudioRevise = (jobId: string, plan: VideoPlan) => invoke<VideoJob>("video_studio_revise", { jobId, plan });
 export const videoStudioRegenerateCopy = (jobId: string) => invoke<VideoJob>("video_studio_regenerate_copy", { jobId });
 export const videoStudioStockSearch = (query: string) => invoke<StockAsset[]>("video_studio_stock_search", { query });
@@ -174,6 +272,53 @@ export const videoStudioReviewText = (jobId: string) => invoke<string>("video_st
 export const videoStudioMarkPublished = (jobId: string) => invoke<VideoJob>("video_studio_mark_published", { jobId });
 export const videoStudioOpenOutput = (path: string) => invoke<void>("video_studio_open_output", { path });
 export const videoStudioUploadDouyin = (jobId: string, bgm?: string) => invoke<VideoJob>("video_studio_upload_douyin", { jobId, bgm: bgm ?? null });
+export type SongOption = { name: string; author: string };
+export type SongChoices = { choices: SongOption[]; notice?: string };
+export const videoStudioSongChoices = (jobId: string) => invoke<SongChoices>("video_studio_song_choices", { jobId });
+export function uploadSound(config: VideoConfig, job: VideoJob, keepOnce = false, once?: SongOption) {
+  const bundled = /(?:^|[\\/])video-publisher[\\/]douyin_upload_cli\.py["'\s]/i.test(config.douyinCliArgs ?? "");
+  // Bundled auto suggestions must be re-ranked against the latest receipts.
+  const selected = bundled && once ? [once.name, once.author].filter(Boolean).join(" ") : "";
+  const keyword = keepOnce ? "原声" : selected || config.douyinBgm?.trim()
+    || (!bundled && job.plan?.platformBgm?.trim()) || "";
+  const keep = ["原声", "无", "保留原声", "原始音轨", "none", "off", "keep", "original"].includes(keyword.toLowerCase());
+  return { keyword, keep, supported: !!config.douyinCliArgs?.includes("{bgm}"), bundled };
+}
+
+// A local render, a draft suggestion and a confirmed upload can all differ.
+export function musicReceipt(job: VideoJob) {
+  const message = job.publishMessage ?? "";
+  if (job.status !== "ready" || job.publishStatus !== "published" || needsVerification(job)
+    || !job.publishedAt || !Number.isFinite(Date.parse(job.publishedAt)) || message.includes("小红书")) return;
+  const m = message.match(/BGM[：:]\s*《([^》]+)》\s*(?:[-—]\s*([^（｜；\n]*))?/);
+  if (!m) return;
+  const tag = message.includes("｜平台选曲已确认") ? "平台选曲已确认"
+    : message.includes("｜平台选曲未确认") ? "平台选曲未确认" : "平台选曲无记录";
+  return { name: m[1].trim(), author: m[2]?.trim() ?? "", tag, time: job.publishedAt, job };
+}
+
+function trackKey(name: string) {
+  return name.normalize("NFKC").toLowerCase()
+    .replace(/[(\[【][^)\]】]*(?:remix|live|cover|instrumental|翻唱|伴奏|版|加速|剪辑|片段)[^)\]】]*[)\]】]/gi, "")
+    .replace(/[-_\s]+(?:remix|live|cover|instrumental|全曲|加速版|翻唱版|剪辑版|副歌)\s*$/i, "")
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+export function recentMusic(jobs: VideoJob[]) {
+  return jobs.flatMap(job => musicReceipt(job) ?? [])
+    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
+    .slice(0, 5).map((entry, i, all) => ({
+      ...entry, repeated: all.slice(i + 1).some(other => !!trackKey(entry.name)
+        && trackKey(entry.name) === trackKey(other.name)),
+    }));
+}
+
+export function recentSongWarning(jobs: VideoJob[], keyword: string, once?: SongOption) {
+  const key = trackKey(once?.name || keyword);
+  if (!key) return "";
+  const other = recentMusic(jobs).find(item => trackKey(item.name) === key);
+  return other ? `《${other.job.title}》已用过《${other.name}》，这次指定的歌曲可能重复。\n` : "";
+}
 export const videoStudioDouyinLogin = () => invoke<string>("video_studio_douyin_login");
 export const videoStudioDouyinAuthCheck = () => invoke<boolean>("video_studio_douyin_auth_check");
 export interface PublisherEnvStatus {
@@ -200,7 +345,7 @@ export function jobStatusLabel(job: JobStatus) {
   if (job.publishStatus === "published") {
     if (job.publishMessage?.includes("私密")) return "私密发布";
     if (job.publishMessage?.includes("小红书")) return "小红书已发布";
-    return "已发布";
+    return "已确认发布";
   }
   if (job.publishStatus === "uploading") return "视频上传中";
   if (job.publishStatus === "publishing") return "发布结果核验中";
@@ -243,7 +388,7 @@ export const authorizeVideoMail = (address: string,code: string) => invoke<void>
 export const sendVideoMail = (jobId: string) => invoke<VideoJob>("video_studio_send_mail", { jobId });
 export const retryVideoMail = (jobId: string, compact = false) => invoke<VideoJob>("video_studio_retry_mail",{jobId,compact});
 
-export const videoThumbnail = (id: string) => invoke<string>("video_studio_thumbnail", { id });
+export const videoThumbnail = (id: string, at?: number) => invoke<string>("video_studio_thumbnail", { id, at });
 
 export function usageByWork(jobs: VideoJob[]) {
   const usage = new Map<string, number>();
@@ -261,17 +406,41 @@ export function usageByWork(jobs: VideoJob[]) {
   return usage;
 }
 
-export function filterLibrary(assets: VideoAsset[], usage: Map<string,number>, selected:string[], filter:{kind:string; query:string; scope:string; sort:string}) {
+export function currentCue(a: VideoAsset, entry?: CatalogEntry) {
+  const cue = entry?.cue;
+  return a.kind === "video" && a.modified && cue?.modified === a.modified
+    && Number.isFinite(cue.at) && cue.at >= 0 && cue.at < (a.duration ?? 0)
+    && (cue.focusX == null || (Number.isFinite(cue.focusX) && cue.focusX >= 0 && cue.focusX <= 1))
+    ? cue : undefined;
+}
+
+// FFmpeg stores the centre as a fraction of the full source. CSS object-position
+// and the slider use a fraction of the extra width outside the portrait window.
+export function portraitCrop(a: Pick<VideoAsset, "width" | "height">, focusX = 0.5) {
+  const free = a.width && a.height ? Math.max(0, 1 - 9 * a.height / (16 * a.width)) : 0;
+  const unit = (v: number) => Math.max(0, Math.min(1, v));
+  return {
+    adjustable: free > 0.001,
+    percent: free ? 100 * unit(0.5 + (focusX - 0.5) / free) : 50,
+    center: (percent: number) => 0.5 + free * (unit(percent / 100) - 0.5),
+  };
+}
+
+export function filterLibrary(assets: VideoAsset[], usage: Map<string,number>, selected:string[], filter:{kind:string; query:string; scope:string; sort:string}, catalog:Record<string,CatalogEntry>={}) {
   const terms=filter.query.trim().toLowerCase().split(/\s+/);
   const matches=assets.filter(a=>{
     if (filter.kind!=="all" && filter.kind!==a.kind) return false;
-    if (!terms.every(term=>(a.name+" "+a.path).toLowerCase().includes(term))) return false;
+    const cue = currentCue(a, catalog[a.id]);
+    const text = [a.name, a.path, cue?.label].join(" ").toLowerCase();
+    if (!terms.every(term=>text.includes(term))) return false;
     switch(filter.scope){
       case "used":return usage.has(a.id);
       case "fresh":return a.kind!=="audio" && !a.duplicateOf && !usage.has(a.id);
       case "copies":return !!a.duplicateOf;
       case "hd":return Math.min(a.width??0,a.height??0)>=1080;
       case "selected":return selected.includes(a.id);
+      case "marked":return !!cue;
+      case "action":return !!cue?.action;
       default:return true;
     }
   });
