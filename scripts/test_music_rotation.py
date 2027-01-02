@@ -107,6 +107,11 @@ class Rotation(unittest.TestCase):
         self.assertEqual(pick("森林"), pick("森林"))
         self.assertGreater(len({pick(f"素材{i}") for i in range(20)}), 1)
 
+    def test_bracketed_rhythm_label_does_not_override_genre_mood(self):
+        choices = [song("诛仙台 (节奏氛围)-全曲", "DJ甲"), song("Dreams（deep house）-全曲", "乙"), song("白日梦醒（节奏版）", "丙")]
+        pool = rank_songs(choices, "冲浪板上站起一个人", "海湾", "冲浪,沙滩", style="moments")
+        self.assertEqual(pool[0]["music_name"], "Dreams（deep house）-全曲")
+
     def test_volume_headroom(self):
         self.assertAlmostEqual(bgm.level_gain(-10.6, 1.1), -5.4)
         self.assertAlmostEqual(bgm.level_gain(-26, 0.2), -2.7)

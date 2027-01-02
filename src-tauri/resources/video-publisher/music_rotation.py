@@ -161,7 +161,9 @@ def _themes(text):
 
 
 def _moods(name):
-    return {i for i, (_, cues) in enumerate(_THEMES) if _has(clean(name), cues)}
+    # Generic version labels like "(节奏氛围)" describe the edit, not the scene.
+    text = re.sub(r"[（(\[【][^（）()\[\]【】]*?(?:节奏|氛围)[^（）()\[\]【】]*?[)）\]】]", " ", name)
+    return {i for i, (_, cues) in enumerate(_THEMES) if _has(clean(text), cues)}
 
 
 def rank_songs(songs, title, desc, tags, *, recent=(), style="", hint=""):
